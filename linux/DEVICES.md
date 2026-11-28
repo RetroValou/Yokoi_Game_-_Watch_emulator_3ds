@@ -12,6 +12,7 @@ install type for your firmware, then check its notes below.
 | [ArkOS](#arkos) | RG351, RGB30 | Normal |  |
 | [dArkOS](#darkos) | RGB30 | Normal | Install PortMaster |
 | [ROCKNIX](#rocknix) | RG ARC-S | Normal |  |
+| [sdOS](#sdos) | RG ARC-S | Normal |  |
 | [BananaOS](#bananaos) | RGDS | Normal | Install PortMaster from the Store |
 
 ## Install types
@@ -151,6 +152,13 @@ ROCKNIX keeps PortMaster under `/storage` and may have no `/roms` path. The laun
 checks the `/storage` locations and a `PortMaster` folder alongside itself.
 
 No extra setup needed.
+
+## sdOS
+
+Tested on an Anbernic RG ARC-S.
+
+[sdOS](https://staticdivisions.com/sdos/download/) uses the [Normal](#normal)
+install type. No extra setup needed.
 
 ## BananaOS
 
