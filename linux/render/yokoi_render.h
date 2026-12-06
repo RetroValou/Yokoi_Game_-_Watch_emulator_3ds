@@ -13,6 +13,11 @@ namespace yokoi
 
     enum class Panel { combined, top, bottom };
 
+    // For YOKOI_FRAME_STATS: performance counter ticks spent in SDL_RenderPresent (which
+    // also renders SDL's queued drawing), and frames left on screen because nothing changed.
+    inline Uint64 present_ticks = 0;
+    inline int unchanged_frames = 0;
+
     // Owns a title's textures; the SDL renderer and ROM metadata outlive it.
     class GameRenderer
     {
@@ -44,6 +49,22 @@ namespace yokoi
             bool snap = false;
             SDL_FRect rect(const SDL_FRect &area) const;
         };
+        // Software rendering redraws only lit segments over a cached still frame.
+        enum class Layers { all, still, lit };
+        struct StillKey
+        {
+            const GW_rom *game = nullptr;
+            Panel panel = Panel::combined;
+            bool top_only = false;
+            int width = 0, height = 0;
+            uint32_t background_color = 0;
+            int marking_alpha = 0;
+            bool operator==(const StillKey &) const = default;
+        };
+        void draw_layers(const GW_rom &game, const std::vector<Segment> &segments, const UiState &ui,
+                         bool settings_overlay);
+        enum class Cached { unavailable, drawn, unchanged };
+        Cached draw_cached(const GW_rom &game, const std::vector<Segment> &segments, const UiState &ui);
         PanelLayout layout_panel(const GW_rom &game, const std::vector<Segment> &segments,
                                  const UiState &ui, Panel panel) const;
         void draw_panel(const GW_rom &game, const std::vector<Segment> &segments, const UiState &ui,
@@ -60,6 +81,11 @@ namespace yokoi
         Texture background_{nullptr, SDL_DestroyTexture};
         Texture console_{nullptr, SDL_DestroyTexture};
         Texture marking_{nullptr, SDL_DestroyTexture};
+        Texture still_{nullptr, SDL_DestroyTexture};
+        StillKey still_key_;
+        std::vector<bool> shown_lit_;  // lit segments on screen; empty when unknown
+        Layers layers_ = Layers::all;
+        int software_ = -1;  // -1 until the renderer has been queried
         std::array<Texture, 5> colors_{{{nullptr, SDL_DestroyTexture},
                                        {nullptr, SDL_DestroyTexture},
                                        {nullptr, SDL_DestroyTexture},

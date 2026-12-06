@@ -1,6 +1,7 @@
 #include "core/yokoi_runtime.h"
 
 #include <SDL.h>
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -26,7 +27,12 @@ namespace yokoi
             throw std::runtime_error(error);
         if (!gw_pack::game_count() || gw_pack::game_count() > 255)
             throw std::runtime_error("Pack must contain 1..255 games");
-        require_sdl(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) == 0, "SDL init");
+        require_sdl(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) == 0, "SDL init");
+        // Sound is optional: without a usable audio driver, play silently rather than quit.
+        SDL_ClearError();
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+            std::fprintf(stderr, "Audio driver unavailable: %s\n",
+                         *SDL_GetError() ? SDL_GetError() : "no usable audio device");
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
         SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
         SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
@@ -51,6 +57,8 @@ namespace yokoi
             };
             Renderer renderer = create_renderer(window.get());
             require_sdl(renderer != nullptr, "Renderer");
+            if (SDL_RendererInfo info{}; SDL_GetRendererInfo(renderer.get(), &info) == 0)
+                std::fprintf(stderr, "Renderer: %s\n", info.name);
             require_sdl(SDL_RenderSetLogicalSize(renderer.get(), logical_width, logical_height) == 0, "Logical size");
             Window secondary_window(nullptr, SDL_DestroyWindow);
             Renderer secondary_renderer(nullptr, SDL_DestroyRenderer);
@@ -105,6 +113,19 @@ namespace yokoi
             bool quit = false;
             auto deadline = SDL_GetPerformanceCounter();
             const auto frequency = SDL_GetPerformanceFrequency();
+            // YOKOI_FRAME_STATS=1 logs where frame time goes, every 5 seconds.
+            const char *stats_setting = SDL_getenv("YOKOI_FRAME_STATS");
+            const bool frame_stats = stats_setting && *stats_setting && *stats_setting != '0';
+            Uint64 stats_tick = 0, stats_draw = 0, stats_worst = 0;
+            int stats_frames = 0, stats_late = 0;
+            const auto ms = [&](Uint64 ticks) { return double(ticks) * 1000 / double(frequency); };
+#if defined(YOKOI_MIYOO)
+            // The Mini's sleeps often wake a few milliseconds late; make that up so games keep
+            // full speed, but still drop longer stalls such as loading.
+            const Uint64 catch_up = 2 * frequency / 60;
+#else
+            const Uint64 catch_up = 0;
+#endif
             while (!quit)
             {
                 SDL_Event event;
@@ -151,14 +172,32 @@ namespace yokoi
                 const auto state = controller.poll(app.ui().controller_layout);
                 if (app.handle_input(state))
                     quit = true;
+                const auto tick_start = SDL_GetPerformanceCounter();
                 app.tick(state.held);
+                const auto draw_start = SDL_GetPerformanceCounter();
                 app.draw();
                 // Keep the original 60 Hz pacing; discard lateness rather than catching up.
                 deadline += frequency / 60;
                 const auto now = SDL_GetPerformanceCounter();
+                if (frame_stats)
+                {
+                    stats_tick += draw_start - tick_start;
+                    stats_draw += now - draw_start;
+                    stats_worst = std::max(stats_worst, now - tick_start);
+                    stats_late += deadline <= now;
+                    if (++stats_frames == 300)
+                    {
+                        std::fprintf(stderr, "Frame stats (300 frames, ms): emulate %.2f, draw %.2f "
+                                     "(render and present %.2f), worst %.2f, late %d, unchanged %d\n",
+                                     ms(stats_tick) / 300, ms(stats_draw) / 300, ms(present_ticks) / 300,
+                                     ms(stats_worst), stats_late, unchanged_frames);
+                        stats_tick = stats_draw = stats_worst = present_ticks = 0;
+                        stats_frames = stats_late = unchanged_frames = 0;
+                    }
+                }
                 if (deadline > now)
                     SDL_Delay(Uint32((deadline - now) * 1000 / frequency));
-                else
+                else if (now - deadline > catch_up)
                     deadline = now;
             }
             app.save();

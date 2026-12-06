@@ -1,0 +1,8 @@
+{
+  "label": "Yokoi",
+  "icon": "icon.png",
+  "launch": "launch.sh",
+  "description": "Game & Watch emulator",
+  "devices": ["MIYOO_MINI_FAMILY"],
+  "hideInSimpleMode": false
+}

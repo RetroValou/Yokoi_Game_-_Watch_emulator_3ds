@@ -23,6 +23,8 @@ namespace yokoi
         desired.format = AUDIO_S16SYS;
         desired.channels = 2;
         desired.samples = 1024;
+        // A failed accelerated-renderer attempt leaves an unrelated SDL error behind.
+        SDL_ClearError();
         device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &output_,
                                      SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_CHANNELS_CHANGE);
         if (!device_)

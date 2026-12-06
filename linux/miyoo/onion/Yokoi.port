@@ -1,0 +1,10 @@
+#!/bin/sh
+# Onion standalone port shortcut for Yokoi (Miyoo Mini family).
+GameName="Yokoi"
+GameDir="Yokoi"
+GameExecutable="launch.sh"
+GameDataFile="yokoi_pack_rgds.ykp"
+KillAudioserver="0"
+PerformanceMode="1"
+Arguments=""
+/mnt/SDCARD/Emu/PORTS/launch_standalone.sh "$GameName" "$GameDir" "$GameExecutable" "$Arguments" "$GameDataFile" "$KillAudioserver" "$PerformanceMode"

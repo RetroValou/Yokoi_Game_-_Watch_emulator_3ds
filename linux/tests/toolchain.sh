@@ -95,4 +95,31 @@ expect_failure 'Simulated download failure' env CXX= READELF= YOKOI_SYSROOT= \
     YOKOI_TOOLCHAIN_CACHE="$temp_dir/cache" TEST_GCC_VERSION=11.4.0 \
     bash "$script_dir/get_gnu_toolchain.sh"
 [[ -f "$home/.yokoi-toolchain" && -x "$home/bin/aarch64-linux-gnu-g++" ]]
-echo 'Toolchain checksum, cache reuse, explicit override and failure tests passed.'
+# armhf (Miyoo Mini) selection reuses its own cache entry and exports its own tools.
+downloads_before=$(wc -l < "$TEST_DOWNLOAD_LOG")
+(
+    unset CXX READELF YOKOI_SYSROOT
+    export YOKOI_TOOLCHAIN_CACHE="$temp_dir/cache" YOKOI_TOOLCHAIN_ARCH=armhf
+    yokoi_toolchain_select
+    [[ "$YOKOI_TC_ID" == ubuntu-focal-armhf-gcc10-miyoo-sdl2-* ]]
+    armhf_home="$temp_dir/cache/$YOKOI_TC_ID"
+    mkdir -p "$armhf_home/bin" "$armhf_home/sysroot/usr/include/SDL2" \
+        "$armhf_home/sysroot/usr/lib/arm-linux-gnueabihf/pkgconfig"
+    sed 's/aarch64-linux-gnu/arm-linux-gnueabihf/' "$home/bin/aarch64-linux-gnu-g++" \
+        > "$armhf_home/bin/arm-linux-gnueabihf-g++"
+    cp "$armhf_home/bin/arm-linux-gnueabihf-g++" "$armhf_home/bin/arm-linux-gnueabihf-readelf"
+    chmod +x "$armhf_home/bin/"*
+    touch "$armhf_home/sysroot/usr/include/SDL2/SDL.h" \
+        "$armhf_home/sysroot/usr/lib/arm-linux-gnueabihf/pkgconfig/sdl2.pc" \
+        "$armhf_home/sysroot/usr/lib/arm-linux-gnueabihf/libSDL2.so"
+    printf '%s\n' "$YOKOI_TC_ID" > "$armhf_home/.yokoi-toolchain"
+    source "$script_dir/get_gnu_toolchain.sh"
+    [[ "$CXX" == "$armhf_home/bin/arm-linux-gnueabihf-g++" ]]
+    [[ "$READELF" == "$armhf_home/bin/arm-linux-gnueabihf-readelf" ]]
+    [[ "$YOKOI_SYSROOT" == "$armhf_home/sysroot" ]]
+)
+[[ "$(wc -l < "$TEST_DOWNLOAD_LOG")" == "$downloads_before" ]]
+expect_failure 'unsupported YOKOI_TOOLCHAIN_ARCH: mips' env CXX= YOKOI_TOOLCHAIN_ARCH=mips \
+    bash "$script_dir/get_gnu_toolchain.sh"
+echo 'Toolchain checksum, cache reuse, explicit override, armhf selection and failure tests passed.'
+

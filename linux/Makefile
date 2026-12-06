@@ -25,7 +25,9 @@ $(TARGET): main.cpp $(FRONTEND) $(CORE) $(ANDROID) $(HEADERS) $(FONT_DATA) $(FON
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) main.cpp $(FRONTEND) $(CORE) $(ANDROID) $(FONT_DATA) $(LDFLAGS) $(LDLIBS) -o "$@"
 clean:
-	rm -f "$(TARGET)" "$(SMOKE_TARGET)" "$(BUILD_DIR)/yokoi.aarch64" yokoi smoke-test
+	rm -f "$(TARGET)" "$(SMOKE_TARGET)" "$(BUILD_DIR)/yokoi.aarch64" "$(BUILD_DIR)/yokoi.armhf" yokoi smoke-test
+	rm -rf "$(BUILD_DIR)/miyoo" "$(BUILD_DIR)"/Yokoi_Game_Watch_emulator_Miyoo_*.zip
+	rm -f "$(BUILD_DIR)/Yokoi_Game_Watch_emulator_Portmaster.zip"
 smoke-test: $(SMOKE_TARGET)
 $(SMOKE_TARGET): tests/smoke.cpp $(FRONTEND) $(CORE) $(ANDROID) $(HEADERS) $(FONT_DATA) $(FONT_ASSETS)
 	mkdir -p "$(@D)"
@@ -37,6 +39,7 @@ check-cross-build:
 
 check-launcher:
 	bash tests/launcher.sh
+	bash tests/miyoo_launcher.sh
 
 check: all $(SMOKE_TARGET) check-cross-build check-launcher
 	YOKOI_BINARY="$(abspath $(TARGET))" YOKOI_SMOKE_BINARY="$(abspath $(SMOKE_TARGET))" python3 tests/run_smoke.py

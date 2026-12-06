@@ -1,7 +1,11 @@
 # Yokoi Linux/Portmaster Device Notes
 
-Install types, setup steps and quirks for each firmware and device. Choose the
-install type for your firmware, then check its notes below.
+Install types, setup steps and quirks for each firmware and device. Find your
+firmware in the table for your device's architecture, then check its notes below.
+
+## PortMaster (64-bit)
+
+Choose the [install type](#install-types) for your firmware.
 
 | Firmware | Tested on | Install type | What else you need to do |
 | --- | --- | --- | --- |
@@ -13,12 +17,22 @@ install type for your firmware, then check its notes below.
 | [dArkOS](#darkos) | RGB30 | Normal | Install PortMaster |
 | [ROCKNIX](#rocknix) | RG ARC-S | Normal |  |
 | [sdOS](#sdos) | RG ARC-S | Normal |  |
-| [BananaOS](#bananaos) | RGDS | Normal | Install PortMaster from the Store |
+| [BananaOS](#bananaos) | RGDS, RGDS Plus | Normal | Install PortMaster from the Store |
+
+## Linux (32-bit)
+
+These devices have no PortMaster. They use a separate 32-bit build, packaged per
+firmware.
+
+| Firmware | Tested on | Install type | What else you need to do |
+| --- | --- | --- | --- |
+| [SpruceOS](#spruceos-on-miyoo-mini) | Miyoo Mini, Mini Plus | App |  |
+| [OnionOS](#onionos) | Miyoo Mini, Mini Plus | Port | Install Ports Collection |
 
 ## Install types
 
-Both types need your own rompack. Generate an **Android/RGDS rompack** as described
-in [CONVERT_ROM/README.md](../CONVERT_ROM/README.md), then copy
+These are for PortMaster devices. Both types need your own rompack. Generate an
+**Android/RGDS rompack** as described in [CONVERT_ROM/README.md](../CONVERT_ROM/README.md), then copy
 `yokoi_pack_rgds.ykp` into the `yokoi/` folder. Yokoi won't start without it, and
 a 3DS rompack won't work. You can also use the hi-res ROM pack for devices with high resolution screens.
 
@@ -102,7 +116,8 @@ game option:
 
 ## SpruceOS
 
-Tested on a TrimUI Brick and a TrimUI Smart Pro S.
+Tested on a TrimUI Brick and a TrimUI Smart Pro S. For the Miyoo Mini and Mini
+Plus, see [SpruceOS on Miyoo Mini](#spruceos-on-miyoo-mini) instead.
 
 SpruceOS uses the [Normal](#normal) install type. Its `ports/` folder is `Roms/ports`
 on the card, which is `/mnt/SDCARD/Roms/ports` on the device.
@@ -157,8 +172,10 @@ No extra setup needed.
 
 Tested on an Anbernic RG ARC-S.
 
-[sdOS](https://staticdivisions.com/sdos/download/) uses the [Normal](#normal)
-install type. No extra setup needed.
+[sdOS](https://staticdivisions.com/sdos/) uses the [Normal](#normal) install type and
+works the same way as [ROCKNIX](#rocknix).
+
+No extra setup needed.
 
 ## BananaOS
 
@@ -177,3 +194,45 @@ Yokoi can use both screens, and BananaOS turns it off again when Yokoi exits. If
 bottom screen stays dark, check `log.txt` for a `BananaOS:` line.
 
 Use **Controller layout** setting **RGDS**. **Select** or **R1** opens settings.
+
+## SpruceOS on Miyoo Mini
+
+Tested on a Miyoo Mini and a Mini Plus.
+
+Unzip `Yokoi_Game_Watch_emulator_Miyoo_spruce.zip` onto the root of the card and
+put your `yokoi_pack_rgds.ykp` (the Android/RGDS rompack from
+[CONVERT_ROM/README.md](../CONVERT_ROM/README.md)) in `App/Yokoi/`. Yokoi appears
+under **Apps → Yokoi**.
+
+On the Mini, spruceOS has no Ports system or PortMaster (it shows those only on
+64-bit devices), so Yokoi is installed as an app. The app is listed only on the
+Mini family, so a card shared with 64-bit devices shows it only on the Mini; those
+devices keep using `Roms/ports/Yokoi.sh`.
+
+The Mini's buttons need no setup: **MENU** or **R1** opens settings and
+**START+SELECT** saves and exits. L2 and R2 are unused.
+
+Sound plays through the firmware's `audioserver` when it is running, so the system
+volume applies; otherwise Yokoi drives the audio device directly. Launch output,
+including the audio route, is in `log.txt` in `App/Yokoi/`.
+
+## OnionOS
+
+Tested on a Miyoo Mini and a Mini Plus with Onion 4.3.1.
+
+Unzip `Yokoi_Game_Watch_emulator_Miyoo_Onion.zip` onto the root of the card and
+put your `yokoi_pack_rgds.ykp` (the Android/RGDS rompack from
+[CONVERT_ROM/README.md](../CONVERT_ROM/README.md)) in `Roms/PORTS/Games/Yokoi/`.
+Yokoi appears under **Ports → Emulators → Yokoi**.
+
+**Install Ports Collection first.** Onion's Ports system comes from the
+**Ports Collection** package in the Package Manager.
+
+**Import the port.** After copying Yokoi onto the card, open the **Ports** section
+and select **Import ports** once. Yokoi then appears in the list.
+
+The Mini's buttons need no setup: **MENU** or **R1** opens settings and
+**START+SELECT** saves and exits. L2 and R2 are unused.
+
+Sound plays through Onion's `audioserver`, so the system volume applies. Launch
+output, including the audio route, is in `log.txt` in `Roms/PORTS/Games/Yokoi/`.

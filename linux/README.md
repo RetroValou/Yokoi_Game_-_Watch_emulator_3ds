@@ -139,7 +139,9 @@ cached sysroot to the handheld. The script preserves `linux/build/yokoi` and ver
 ELF64/AArch64 before installing the result to
 `linux/build/yokoi.aarch64` by default. Every successful cross-build also places
 an executable copy in `linux/portmaster/yokoi/yokoi.aarch64`, including builds using
-`--output`. Both outputs and ROM packs are ignored by Git. Check them with:
+`--output`, and packages `linux/build/Yokoi_Game_Watch_emulator_Portmaster.zip`:
+`Yokoi.sh` and the `yokoi/` folder ready to unzip into `ports/`, without a ROM pack.
+The outputs and ROM packs are ignored by Git. Check them with:
 
 ```sh
 file linux/build/yokoi.aarch64
@@ -155,9 +157,51 @@ make -C linux
 ./linux/build/yokoi /path/to/yokoi_pack_rgds.ykp /path/to/writable-save-directory
 ```
 
-`make -C linux clean` removes the desktop, smoke-test and ARM64 build executables.
+`make -C linux clean` removes the desktop, smoke-test, ARM64 and Miyoo build outputs.
 Cross-build temporary files also stay under `linux/build/` and are removed after
 success or failure. The downloaded toolchain cache remains outside the repository.
+
+### Cross-compile for the Miyoo Mini family (32-bit ARM)
+
+The Miyoo Mini and Mini Plus (SigmaStar SSD202D, Cortex-A7) run 32-bit
+firmware with glibc 2.28 and no PortMaster. A separate script builds for them
+and leaves the ARM64 build, its cache and `portmaster/` untouched:
+
+```sh
+./linux/cross-build-armhf.sh
+```
+
+It sources the same `get_gnu_toolchain.sh` with `YOKOI_TOOLCHAIN_ARCH=armhf`,
+which caches Ubuntu Focal's GCC 10 armhf cross-compiler and an armhf sysroot in
+their own cache entry. The ARM64 entry keeps its name and is not rebuilt.
+
+SDL2 comes from [steward-fu/sdl2](https://github.com/steward-fu/sdl2) (SDL 2.0.20
+with Miyoo Mini video/audio drivers), fetched by git at a pinned commit (sparse:
+`sdl2/` and `mini/` only) and patched with [miyoo/sdl2-miyoo.patch](miyoo/sdl2-miyoo.patch):
+
+- SDL's software renderer is used; its frames are shown with the SoC's 2D engine,
+  which also rotates the panel's 180-degree mounting.
+- The fork's Miyoo render driver (no alpha blending, tinting or rectangle fills)
+  and its EGL/GLES (CPU-emulated) and json-c dependencies are left out.
+- Both the Miyoo audio driver and OSS are built. The launcher plays through the
+  firmware's `audioserver` with `/customer/lib/libpadsp.so` when it runs (system
+  volume keeps working), otherwise directly to the audio device.
+
+Focal's glibc is 2.31, so [miyoo/glibc_compat_armhf.h](miyoo/glibc_compat_armhf.h)
+is force-included to bind `exp`/`log`/`pow` to their pre-2.29 versions. The
+script refuses any Yokoi or SDL2 binary needing more than GLIBC_2.28. The Yokoi
+build also defines `YOKOI_MIYOO`, which selects the Miyoo key map.
+
+Extra host tools for this target: `git`, `patch`, `autoconf` and `zip`. Results:
+
+- `linux/build/yokoi.armhf`
+- `linux/build/Yokoi_Game_Watch_emulator_Miyoo_Onion.zip`: `Roms/PORTS/...`
+- `linux/build/Yokoi_Game_Watch_emulator_Miyoo_spruce.zip`: `App/Yokoi/`
+- the same trees unzipped in `linux/build/miyoo/`
+
+Both packages contain the same files: the executable, `libs/libSDL2-2.0.so.0`,
+[miyoo/launch.sh](miyoo/launch.sh), and licences including the SDL2 patch and its
+source commit. Installation is described in [DEVICES.md](DEVICES.md#linux-32-bit).
 
 ## Install on handheld
 
@@ -408,7 +452,7 @@ staging directory, not a submission-ready PortMaster archive.
 make -C linux check
 # Cross-build orchestration and toolchain cache/checksum tests (mocked tools):
 make -C linux check-cross-build
-make -C linux check-launcher
+make -C linux check-launcher   # PortMaster and Miyoo launchers
 # To keep frames for visual inspection:
 mkdir -p /tmp/yokoi-smoke
 python3 linux/tests/make_fixture.py /tmp/yokoi-smoke/fixture.ykp
@@ -434,3 +478,7 @@ in each executable. stb_truetype is pinned to upstream revision
 The port ships these notices in `portmaster/yokoi/licenses/`: `stb_image.txt`,
 `stb_truetype.txt` and `Audiowide-OFL.txt`. Keep `Audiowide-OFL.txt` identical to
 the copy in `third_party/`.
+
+The Miyoo packages also bundle SDL2: SDL itself is zlib-licensed and Steward Fu's
+Miyoo drivers are LGPL-2.1. `miyoo/licenses/` holds both licences and a note of the
+source commit; the build copies them, with `sdl2-miyoo.patch`, into each package.

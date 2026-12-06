@@ -1,0 +1,9 @@
+libs/libSDL2-2.0.so.0 is SDL 2.0.20 (zlib licence, see SDL2.txt) with Steward Fu's
+Miyoo Mini drivers (LGPL-2.1, see SDL2-Miyoo-LGPL-2.1.txt), built from:
+
+  https://github.com/steward-fu/sdl2
+  commit 0631abc8e8916db6f9bc7e2afd0c22913d092a29 (folders sdl2/ and mini/)
+
+with Yokoi's changes applied: sdl2-miyoo.patch in this folder. The build steps are in
+linux/get_gnu_toolchain.sh of the Yokoi repository. You may replace the library with
+your own build of the same interface.

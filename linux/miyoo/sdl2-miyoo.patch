@@ -1,0 +1,262 @@
+Yokoi changes to steward-fu/sdl2 (commit 0631abc8e8916db6f9bc7e2afd0c22913d092a29), LGPL-2.1/zlib.
+Applied by linux/get_gnu_toolchain.sh with: patch -p1 (from the folder holding sdl2/ and mini/).
+- Software renderer selectable: the fork forced SDL_RENDERER_ACCELERATED onto every request.
+- Window framebuffer shown via the MI_GFX 2D engine (180-degree rotation, aspect-fit scaling).
+- Desktop/current display mode set to the panel size (was 0x0).
+- No Miyoo render driver (no alpha/tint/fill support), no EGL/GLES (swiftshader), no json-c.
+
+diff --git a/sdl2/configure.ac b/sdl2/configure.ac
+index 9e4d90d6..71f2628c 100644
+--- a/sdl2/configure.ac
++++ b/sdl2/configure.ac
+@@ -2406,12 +2406,10 @@ CheckMiniVideo()
+ 
+     if test x$enable_video_mini = xyes; then
+         AC_DEFINE(SDL_VIDEO_DRIVER_MINI, 1, [ ])
+-        AC_DEFINE(SDL_VIDEO_RENDER_MINI, 1, [ ])
+         SOURCES="$SOURCES $srcdir/src/video/mini/*.c"
+         have_video=yes
+         have_video_mini=yes
+-        EXTRA_CFLAGS="$EXTRA_CFLAGS -DMINI -fPIC -mcpu=cortex-a7 -mfpu=neon-vfpv4 -O3 -I../mini/inc -I/opt/mini/arm-buildroot-linux-gnueabihf/sysroot/usr/include/SDL2"
+-        EXTRA_LDFLAGS="$EXTRA_LDFLAGS -L. -lEGL -lGLESv2"
++        EXTRA_CFLAGS="$EXTRA_CFLAGS -DMINI -DMINI_NO_GLES -fPIC -mcpu=cortex-a7 -mfpu=neon-vfpv4 -O3 -I../mini/inc"
+         SUMMARY_video="${SUMMARY_video} mini"
+     fi
+ }
+@@ -2482,7 +2480,7 @@ CheckMiniAudio()
+         have_audio=yes
+         have_audio_mini=yes
+         EXTRA_CFLAGS="$EXTRA_CFLAGS -mcpu=cortex-a7 -mfpu=neon-vfpv4 -O3"
+-        EXTRA_LDFLAGS="$EXTRA_LDFLAGS -ljson-c -L../mini/lib -lmi_ao -lshmvar -lmi_common -lmi_sys -lmi_gfx"
++        EXTRA_LDFLAGS="$EXTRA_LDFLAGS -L../mini/lib -lmi_ao -lmi_common -lmi_sys -lmi_gfx"
+         SUMMARY_audio="${SUMMARY_audio} mini"
+     fi
+ }
+diff --git a/sdl2/src/audio/mini/SDL_audio_mini.c b/sdl2/src/audio/mini/SDL_audio_mini.c
+index 09fca522..5c4ea658 100644
+--- a/sdl2/src/audio/mini/SDL_audio_mini.c
++++ b/sdl2/src/audio/mini/SDL_audio_mini.c
+@@ -15,7 +15,6 @@
+ #include <sys/ioctl.h>
+ #include <sys/stat.h>
+ #include <linux/soundcard.h>
+-#include <json-c/json.h>
+ 
+ #include "SDL_timer.h"
+ #include "SDL_audio.h"
+@@ -34,7 +33,27 @@ static MI_AUDIO_Attr_t stSetAttr;
+ static MI_AUDIO_Attr_t stGetAttr;
+ static MI_AO_CHN AoChn = 0;
+ static MI_AUDIO_DEV AoDevId = 0;
+-static struct json_object *jfile = NULL;
++
++/* Reads "vol": N from the system settings file; returns -1 if absent. */
++static int read_system_volume(void)
++{
++    char buf[4096] = {0};
++    const char *key = NULL;
++    size_t got = 0;
++    FILE *file = fopen(JSON_APP_FILE, "r");
++
++    if (!file) {
++        return -1;
++    }
++    got = fread(buf, 1, sizeof(buf) - 1, file);
++    fclose(file);
++    buf[got] = 0;
++    key = strstr(buf, "\"" JSON_VOL_KEY "\"");
++    if (!key || !(key = strchr(key, ':'))) {
++        return -1;
++    }
++    return SDL_atoi(key + 1);
++}
+ 
+ static int set_volume_raw(int value, int add)
+ {
+@@ -147,15 +166,11 @@ static int MINI_OpenDevice(_THIS, void *handle, const char *devname, int iscaptu
+         return SDL_OutOfMemory();
+     }
+ 
+-    jfile = json_object_from_file(JSON_APP_FILE);
+-    if (jfile != NULL) {
+-        struct json_object *volume = NULL;
+-
+-        json_object_object_get_ex(jfile, JSON_VOL_KEY, &volume);
+-        cur_volume = json_object_get_int(volume);
+-        //json_object_object_add(jfile, JSON_VOL_KEY, json_object_new_int(2));
+-        //json_object_to_file(JSON_APP_FILE, jfile);
+-        json_object_put(jfile);
++    {
++        const int volume = read_system_volume();
++        if (volume >= 0) {
++            cur_volume = volume;
++        }
+     }
+ 
+     stSetAttr.eBitwidth = E_MI_AUDIO_BIT_WIDTH_16;
+diff --git a/sdl2/src/render/SDL_render.c b/sdl2/src/render/SDL_render.c
+index fe826414..dee71141 100644
+--- a/sdl2/src/render/SDL_render.c
++++ b/sdl2/src/render/SDL_render.c
+@@ -966,7 +966,10 @@ SDL_CreateRenderer(SDL_Window *window, int index, Uint32 flags)
+     Android_ActivityMutex_Lock_Running();
+ #endif
+ 
++#if SDL_VIDEO_RENDER_MINI || SDL_VIDEO_RENDER_A30 || SDL_VIDEO_RENDER_XT894 || SDL_VIDEO_RENDER_XT897
++    /* The fork forces its device renderers; without them the software renderer must stay selectable. */
+     flags|= SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC;
++#endif
+     if(!window) {
+         SDL_SetError("Invalid window (in renderer)");
+         goto error;
+diff --git a/sdl2/src/video/mini/SDL_fb_mini.c b/sdl2/src/video/mini/SDL_fb_mini.c
+index fb081dc7..1bc0bb7c 100644
+--- a/sdl2/src/video/mini/SDL_fb_mini.c
++++ b/sdl2/src/video/mini/SDL_fb_mini.c
+@@ -43,9 +43,34 @@ int Mini_CreateWindowFramebuffer(_THIS, SDL_Window *window, Uint32 *format, void
+     return 0;
+ }
+ 
++extern int FB_W;
++extern int FB_H;
++
+ int Mini_UpdateWindowFramebuffer(_THIS, SDL_Window *window, const SDL_Rect *rects, int numrects)
+ {
++    SDL_Surface *surface = (SDL_Surface *) SDL_GetWindowData(window, MINI_SURFACE);
++    SDL_Rect src = { 0, 0, 0, 0 };
++    SDL_Rect dst = { 0, 0, FB_W, FB_H };
++
+     debug("%s\n", __func__);
++    if (!surface) {
++        return SDL_SetError("Miyoo Mini: window has no framebuffer surface");
++    }
++    /* The staging buffer holds one panel-sized frame; larger windows are clipped. */
++    src.w = SDL_min(surface->w, FB_W);
++    src.h = SDL_min(surface->h, FB_H);
++    if (src.w == surface->w && src.h == surface->h && surface->w * FB_H != surface->h * FB_W) {
++        /* Keep the window's aspect ratio inside the panel. */
++        if (surface->w * FB_H > surface->h * FB_W) {
++            dst.h = surface->h * FB_W / surface->w;
++            dst.y = (FB_H - dst.h) / 2;
++        } else {
++            dst.w = surface->w * FB_H / surface->h;
++            dst.x = (FB_W - dst.w) / 2;
++        }
++    }
++    GFX_Copy(surface->pixels, src, dst, surface->pitch, 0, E_MI_GFX_ROTATE_180);
++    GFX_Flip();
+     return 0;
+ }
+ 
+diff --git a/sdl2/src/video/mini/SDL_gles_mini.c b/sdl2/src/video/mini/SDL_gles_mini.c
+index 5ed8dde1..3904013d 100644
+--- a/sdl2/src/video/mini/SDL_gles_mini.c
++++ b/sdl2/src/video/mini/SDL_gles_mini.c
+@@ -3,7 +3,7 @@
+ 
+ #include "../../SDL_internal.h"
+ 
+-#if SDL_VIDEO_DRIVER_MINI
++#if SDL_VIDEO_DRIVER_MINI && !defined(MINI_NO_GLES)
+ 
+ #include "SDL_video_mini.h"
+ #include "SDL_gles_mini.h"
+diff --git a/sdl2/src/video/mini/SDL_video_mini.c b/sdl2/src/video/mini/SDL_video_mini.c
+index f867abf7..5f3d7047 100644
+--- a/sdl2/src/video/mini/SDL_video_mini.c
++++ b/sdl2/src/video/mini/SDL_video_mini.c
+@@ -25,7 +25,6 @@
+ #include "../SDL_sysvideo.h"
+ #include "../SDL_pixels_c.h"
+ 
+-#include "SDL_image.h"
+ #include "SDL_version.h"
+ #include "SDL_syswm.h"
+ #include "SDL_loadso.h"
+@@ -34,7 +33,9 @@
+ #include "SDL_mouse.h"
+ #include "SDL_video_mini.h"
+ #include "SDL_event_mini.h"
++#ifndef MINI_NO_GLES
+ #include "SDL_gles_mini.h"
++#endif
+ #include "SDL_fb_mini.h"
+ 
+ GFX gfx = { 0 };
+@@ -161,6 +162,7 @@ void GFX_Flip(void)
+     gfx.vinfo.yoffset ^= FB_H;
+ }
+ 
++#ifndef MINI_NO_GLES
+ void* GFX_CB(void)
+ {
+     SDL_Rect srt = { 0, 0, vid_win->w, vid_win->h };
+@@ -171,6 +173,7 @@ void* GFX_CB(void)
+     GFX_Flip();
+     return gfx.tmp.virAddr;
+ }
++#endif
+ 
+ static void Mini_DeleteDevice(SDL_VideoDevice *device)
+ {
+@@ -188,7 +191,9 @@ int Mini_CreateWindow(_THIS, SDL_Window *window)
+ {
+     vid_win = window;
+     SDL_SetMouseFocus(window);
++#ifndef MINI_NO_GLES
+     glUpdateBufferSettings(GFX_CB);
++#endif
+     debug("%s, win=%p, w=%d, h=%d\n", __func__, window, window->w, window->h);
+     return 0;
+ }
+@@ -202,7 +207,9 @@ int Mini_CreateWindowFrom(_THIS, SDL_Window *window, const void *data)
+ static SDL_VideoDevice *Mini_CreateDevice(int devindex)
+ {
+     SDL_VideoDevice *device = NULL;
++#ifndef MINI_NO_GLES
+     SDL_GLDriverData *gldata = NULL;
++#endif
+ 
+     debug("%s\n", __func__);
+ 
+@@ -224,6 +231,7 @@ static SDL_VideoDevice *Mini_CreateDevice(int devindex)
+     device->DestroyWindowFramebuffer = Mini_DestroyWindowFramebuffer;
+     device->DestroyWindow = Mini_DestroyWindow;
+ 
++#ifndef MINI_NO_GLES
+     device->GL_LoadLibrary = glLoadLibrary;
+     device->GL_GetProcAddress = glGetProcAddress;
+     device->GL_CreateContext = glCreateContext;
+@@ -241,6 +249,7 @@ static SDL_VideoDevice *Mini_CreateDevice(int devindex)
+     }
+ 
+     device->gl_data = gldata;
++#endif
+     device->free = Mini_DeleteDevice;
+     return device;
+ }
+@@ -324,7 +333,6 @@ int Mini_VideoInit(_THIS)
+     mode.h = 272;
+     mode.refresh_rate = 60;
+     SDL_AddDisplayMode(&display, &mode);
+-    SDL_AddVideoDisplay(&display, SDL_FALSE);
+ 
+     FB_W = DEF_FB_W;
+     FB_H = DEF_FB_H;
+@@ -343,6 +351,16 @@ int Mini_VideoInit(_THIS)
+         }
+     }
+ 
++    SDL_zero(mode);
++    mode.format = SDL_PIXELFORMAT_RGB888;
++    mode.w = FB_W;
++    mode.h = FB_H;
++    mode.refresh_rate = 60;
++    SDL_AddDisplayMode(&display, &mode);
++    display.desktop_mode = mode;
++    display.current_mode = mode;
++    SDL_AddVideoDisplay(&display, SDL_FALSE);
++
+     debug("%s, screen=%dx%d\n", __func__, FB_W, FB_H);
+     GFX_Init();
+     Mini_EventInit();

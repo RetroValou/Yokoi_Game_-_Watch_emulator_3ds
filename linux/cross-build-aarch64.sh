@@ -11,12 +11,13 @@ Defaults:
   --output        linux/build/yokoi.aarch64 (relative to the repository).
 
 Successful builds also stage linux/portmaster/yokoi/yokoi.aarch64 for SD-card copying,
-including when --output selects a different build destination.
+including when --output selects a different build destination, and package
+linux/build/Yokoi_Game_Watch_emulator_Portmaster.zip (Yokoi.sh and yokoi/, no ROM pack).
 
 On x86-64 Linux, get_gnu_toolchain.sh downloads and caches Ubuntu Focal
 GNU cross-compilers and an ARM64 sysroot with PortMaster's SDL2 2.26.2.
 Host requirements: apt-get, dpkg-deb, make, pkg-config, curl, tar, gzip,
-sha256sum, flock. Ubuntu 22.04 or a compatible newer host is recommended.
+sha256sum, flock, zip. Ubuntu 22.04 or a compatible newer host is recommended.
 
 Use --sysroot for a complete target root containing its headers, libraries,
 and sdl2.pc. The compiler and C++ runtime must be compatible with that root.
@@ -59,7 +60,7 @@ sysroot=$(cd -- "$sysroot" && pwd)
 compiler=${CXX:-aarch64-linux-gnu-g++}
 pkg_config=${PKG_CONFIG:-pkg-config}
 readelf=${READELF:-readelf}
-for tool in "$compiler" "$pkg_config" "$readelf" make; do
+for tool in "$compiler" "$pkg_config" "$readelf" make zip; do
     command -v "$tool" >/dev/null || fail "Missing tool: $tool. See linux/README.md for prerequisites."
 done
 machine=$("$compiler" -dumpmachine)
@@ -102,5 +103,14 @@ install -m 755 -T -- "$temp_dir/yokoi" "$output"
 install -m 755 -T -- "$temp_dir/yokoi" "$staged_output"
 printf '\nBuilt ARM64 executable: %s\n' "$output"
 printf 'Staged SD-card executable: %s\n' "$staged_output"
+
+# Release zip: the launcher and game folder exactly as they go on the card, no ROM pack.
+package="$script_dir/build/Yokoi_Game_Watch_emulator_Portmaster.zip"
+rm -f -- "$package"
+(cd "$script_dir/portmaster" &&
+    zip -qX "$package" Yokoi.sh yokoi/ yokoi/INSTALL.txt yokoi/licenses/ yokoi/licenses/*.txt \
+        yokoi/yokoi.aarch64) ||
+    fail "Could not package $package."
+printf 'Packaged %s\n' "$package"
 LC_ALL=C "$readelf" -d "$output" | awk '/NEEDED/ { print }'
 printf 'Check GLIBC/GLIBCXX and SDL2 compatibility with your handheld before deployment.\n'

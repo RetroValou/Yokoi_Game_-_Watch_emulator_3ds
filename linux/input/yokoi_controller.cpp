@@ -55,13 +55,47 @@ namespace yokoi
             {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_SCANCODE_R, CTL_MENU},
             {SDL_CONTROLLER_BUTTON_GUIDE, SDL_SCANCODE_F1, CTL_MENU},
         };
+#if defined(YOKOI_MIYOO)
+        // Miyoo Mini buttons arrive as keyboard keys from its SDL video driver, so its
+        // own table replaces the desktop keys (its L2 sends Tab, the desktop Select).
+        // MENU sends Escape, which the runtime already treats as the settings key.
+        struct KeyBinding
+        {
+            SDL_Scancode key;
+            uint32_t bit;
+        };
+        constexpr KeyBinding miyoo_keys[] = {
+            {SDL_SCANCODE_UP, CTL_DPAD_UP},
+            {SDL_SCANCODE_DOWN, CTL_DPAD_DOWN},
+            {SDL_SCANCODE_LEFT, CTL_DPAD_LEFT},
+            {SDL_SCANCODE_RIGHT, CTL_DPAD_RIGHT},
+            {SDL_SCANCODE_SPACE, CTL_A},
+            {SDL_SCANCODE_LCTRL, CTL_B},
+            {SDL_SCANCODE_LSHIFT, CTL_X},
+            {SDL_SCANCODE_LALT, CTL_Y},
+            {SDL_SCANCODE_RETURN, CTL_START},
+            {SDL_SCANCODE_RCTRL, CTL_SELECT},
+            {SDL_SCANCODE_E, CTL_L1},
+            {SDL_SCANCODE_T, CTL_MENU},
+        };
+        constexpr bool desktop_keys = false;
+#else
+        constexpr bool desktop_keys = true;
+#endif
         const auto *keys = SDL_GetKeyboardState(nullptr);
         const bool layout_changed = layout != layout_;
         layout_ = layout;
         uint32_t mask = 0;
-        for (const auto &binding : bindings)
+#if defined(YOKOI_MIYOO)
+        for (const auto &binding : miyoo_keys)
         {
             if (keys[binding.key])
+                mask |= binding.bit;
+        }
+#endif
+        for (const auto &binding : bindings)
+        {
+            if (desktop_keys && keys[binding.key])
                 mask |= binding.bit;
             bool held = device_ && SDL_GameControllerGetButton(device_.get(), binding.button);
             uint32_t bit = binding.bit;

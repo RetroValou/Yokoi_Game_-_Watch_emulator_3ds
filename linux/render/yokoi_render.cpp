@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include "core/yokoi_sdl.h"
 #include "core/yokoi_version.h"
 #include "std/GW_info_reader.h"
@@ -50,6 +51,8 @@ namespace yokoi
             marking_ = load_texture(renderer_, game.path_segment, 0x101010);
         background_.reset();
         console_.reset();
+        still_.reset();
+        shown_lit_.clear();
         if (!game.path_background.empty())
             background_ = load_texture(renderer_, game.path_background);
         if (!game.path_console.empty())
@@ -79,10 +82,88 @@ namespace yokoi
     void GameRenderer::draw(const GW_rom &game, const std::vector<Segment> &segments,
                             const UiState &ui, bool settings_overlay)
     {
+        if (software_ < 0)
+        {
+            SDL_RendererInfo info{};
+            software_ = SDL_GetRendererInfo(renderer_, &info) == 0 && info.name &&
+                std::string_view(info.name) == "software";
+        }
+        // SDL's software renderer is too slow to recomposite the artwork every frame on
+        // small ARM devices, and presenting a frame costs a full-screen copy there; GPU
+        // renderers keep drawing everything every frame.
+        auto cached = Cached::unavailable;
+        if (software_ && !settings_overlay && panel_ == Panel::combined && ui.mode == AppMode::game)
+            cached = draw_cached(game, segments, ui);
+        if (cached == Cached::unchanged)
+        {
+            ++unchanged_frames;
+            return;
+        }
+        if (cached == Cached::unavailable)
+        {
+            shown_lit_.clear();
+            layers_ = Layers::all;
+            draw_layers(game, segments, ui, settings_overlay);
+        }
+        const auto present_start = SDL_GetPerformanceCounter();
+        SDL_RenderPresent(renderer_);
+        present_ticks += SDL_GetPerformanceCounter() - present_start;
+    }
+
+    GameRenderer::Cached GameRenderer::draw_cached(const GW_rom &game, const std::vector<Segment> &segments,
+                                                   const UiState &ui)
+    {
+        int width, height;
+        if (SDL_GetRendererOutputSize(renderer_, &width, &height) != 0)
+            return Cached::unavailable;
+        const StillKey key{&game, panel_, ui.top_only, width, height,
+                           g_settings.background_color, g_settings.segment_marking_alpha};
+        if (!still_ || !(key == still_key_))
+        {
+            still_.reset(SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
+                                           width, height));
+            if (!still_ || SDL_SetTextureBlendMode(still_.get(), SDL_BLENDMODE_NONE) != 0 ||
+                SDL_SetRenderTarget(renderer_, still_.get()) != 0)
+            {
+                still_.reset();
+                return Cached::unavailable;
+            }
+            layers_ = Layers::still;
+            draw_layers(game, segments, ui, false);
+            require_sdl(SDL_SetRenderTarget(renderer_, nullptr) == 0, "Restore screen target");
+            still_key_ = key;
+            shown_lit_.clear();
+        }
+        // The screen keeps the last presented frame, so skip frames that would look the same.
+        if (shown_lit_.size() == segments.size() &&
+            std::equal(segments.begin(), segments.end(), shown_lit_.begin(),
+                       [](const Segment &segment, bool lit) { return bool(segment.buffer_state) == lit; }))
+            return Cached::unchanged;
+        int previous_width, previous_height;
+        SDL_RenderGetLogicalSize(renderer_, &previous_width, &previous_height);
+        require_sdl(SDL_RenderSetLogicalSize(renderer_, 0, 0) == 0, "Use full output for still frame");
+        require_sdl(SDL_RenderCopy(renderer_, still_.get(), nullptr, nullptr) == 0, "Copy still frame");
+        require_sdl(SDL_RenderSetLogicalSize(renderer_, previous_width, previous_height) == 0,
+                    "Restore UI logical size");
+        layers_ = Layers::lit;
+        draw_layers(game, segments, ui, false);
+        layers_ = Layers::all;
+        shown_lit_.resize(segments.size());
+        std::transform(segments.begin(), segments.end(), shown_lit_.begin(),
+                       [](const Segment &segment) { return bool(segment.buffer_state); });
+        return Cached::drawn;
+    }
+
+    void GameRenderer::draw_layers(const GW_rom &game, const std::vector<Segment> &segments,
+                                   const UiState &ui, bool settings_overlay)
+    {
         const auto requested_panel = panel_;
         bool background_dimmed = false;
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-        SDL_RenderClear(renderer_);
+        if (layers_ != Layers::lit)
+        {
+            SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+            SDL_RenderClear(renderer_);
+        }
         if (requested_panel == Panel::combined)
         {
             int output_width, output_height, previous_width, previous_height;
@@ -167,7 +248,6 @@ namespace yokoi
         }
         if (settings_overlay)
             draw_settings(ui, !background_dimmed);
-        SDL_RenderPresent(renderer_);
     }
 
     void GameRenderer::draw_panel(const GW_rom &game, const std::vector<Segment> &segments, const UiState &ui,
@@ -175,6 +255,8 @@ namespace yokoi
     {
         if (layout.lcd_count)
             draw_game(game, segments, layout, output);
+        else if (layers_ == Layers::lit)
+            return;
         else if (panel == Panel::bottom)
         {
             if (console_ && game.console_info)
@@ -380,7 +462,8 @@ namespace yokoi
                 copy_artwork(background_.get(), source, dest);
             }
         };
-        for (int screen = 0; screen < count; ++screen)
+        const bool mask = (info[3] & 1) != 0;
+        for (int screen = 0; screen < count && layers_ != Layers::lit; ++screen)
         {
             if (!want_screen(screen))
                 continue;
@@ -391,7 +474,7 @@ namespace yokoi
             SDL_RenderFillRectF(renderer_, &dest);
         }
         // Like Android, cast the artwork's shadow onto the LCD fill before compositing the other layers.
-        if (background_ && background_info && background_info[i_bg_shadow(count)] == 1)
+        if (layers_ != Layers::lit && background_ && background_info && background_info[i_bg_shadow(count)] == 1)
         {
             auto *texture = background_.get();
             require_sdl(SDL_SetTextureColorMod(texture, 0, 0, 0) == 0, "Background shadow color");
@@ -401,48 +484,54 @@ namespace yokoi
             require_sdl(SDL_SetTextureAlphaMod(texture, 255) == 0, "Restore background opacity");
         }
         // Match Android's flat composition; the 3DS foreground flag is for parallax.
-        draw_background();
-        const bool mask = (info[3] & 1) != 0;
+        if (layers_ != Layers::lit)
+            draw_background();
         for (int pass = 0; pass < (mask ? 1 : 3); ++pass)
-        for (const auto &segment : segments)
         {
-            if (segment.screen >= count || !want_screen(segment.screen))
+            // Unlit markings belong to the still frame; everything after them changes with the game.
+            const bool still_pass = !mask && pass == 0;
+            if ((layers_ == Layers::still && !still_pass) || (layers_ == Layers::lit && still_pass))
                 continue;
-            SDL_Rect source{segment.pos_tex[0], segment.pos_tex[1], segment.size_tex[0], segment.size_tex[1]};
-            const auto dest = destination(offset[segment.screen].x + segment.pos_scr[0] / divisor,
-                                          offset[segment.screen].y + segment.pos_scr[1] / divisor,
-                                          segment.size_tex[0] / divisor, segment.size_tex[1] / divisor);
-            if (!mask && pass == 0)
+            for (const auto &segment : segments)
             {
-                if (g_settings.segment_marking_alpha > 0)
+                if (segment.screen >= count || !want_screen(segment.screen))
+                    continue;
+                SDL_Rect source{segment.pos_tex[0], segment.pos_tex[1], segment.size_tex[0], segment.size_tex[1]};
+                const auto dest = destination(offset[segment.screen].x + segment.pos_scr[0] / divisor,
+                                              offset[segment.screen].y + segment.pos_scr[1] / divisor,
+                                              segment.size_tex[0] / divisor, segment.size_tex[1] / divisor);
+                if (!mask && pass == 0)
                 {
-                    SDL_SetTextureAlphaMod(marking_.get(), g_settings.segment_marking_alpha);
-                    copy_artwork(marking_.get(), source, dest);
+                    if (g_settings.segment_marking_alpha > 0)
+                    {
+                        SDL_SetTextureAlphaMod(marking_.get(), g_settings.segment_marking_alpha);
+                        copy_artwork(marking_.get(), source, dest);
+                    }
+                    continue;
                 }
-                continue;
+                if (!segment.buffer_state)
+                    continue;
+                if (!mask && pass == 1)
+                {
+                    SDL_FRect shadow = dest;
+                    shadow.x += 2 * zoom;
+                    shadow.y += 2 * zoom;
+                    SDL_SetTextureColorMod(atlas_.get(), 17, 17, 17);
+                    SDL_SetTextureAlphaMod(atlas_.get(), 0x18);
+                    copy_artwork(atlas_.get(), source, shadow);
+                    continue;
+                }
+                if (!mask)
+                {
+                    const auto color = g_settings.background_color;
+                    SDL_SetTextureColorMod(atlas_.get(), Uint8(((color >> 16) & 255) * 0.12f),
+                        Uint8(((color >> 8) & 255) * 0.12f), Uint8((color & 255) * 0.12f));
+                }
+                auto *texture = !mask && segment.color_index > 0 && segment.color_index < 5 ?
+                    colors_[segment.color_index].get() : atlas_.get();
+                SDL_SetTextureAlphaMod(texture, 255);
+                copy_artwork(texture, source, dest);
             }
-            if (!segment.buffer_state)
-                continue;
-            if (!mask && pass == 1)
-            {
-                SDL_FRect shadow = dest;
-                shadow.x += 2 * zoom;
-                shadow.y += 2 * zoom;
-                SDL_SetTextureColorMod(atlas_.get(), 17, 17, 17);
-                SDL_SetTextureAlphaMod(atlas_.get(), 0x18);
-                copy_artwork(atlas_.get(), source, shadow);
-                continue;
-            }
-            if (!mask)
-            {
-                const auto color = g_settings.background_color;
-                SDL_SetTextureColorMod(atlas_.get(), Uint8(((color >> 16) & 255) * 0.12f),
-                    Uint8(((color >> 8) & 255) * 0.12f), Uint8((color & 255) * 0.12f));
-            }
-            auto *texture = !mask && segment.color_index > 0 && segment.color_index < 5 ?
-                colors_[segment.color_index].get() : atlas_.get();
-            SDL_SetTextureAlphaMod(texture, 255);
-            copy_artwork(texture, source, dest);
         }
     }
 }

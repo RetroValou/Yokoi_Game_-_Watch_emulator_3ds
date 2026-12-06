@@ -1,0 +1,14 @@
+Yokoi for the Miyoo Mini family (Miyoo Mini, Mini Plus) on Onion and spruceOS.
+
+Copy your own Android/RGDS ROM pack, named yokoi_pack_rgds.ykp, into this folder.
+Generate it as described in CONVERT_ROM/README.md of the Yokoi repository.
+
+Onion: install Ports Collection from the Package Manager, then select
+Import ports in the Ports section once. Yokoi appears under Ports.
+spruceOS: Yokoi appears under Apps.
+
+Controls: A/B/X/Y and D-pad as printed, START and SELECT as on the console.
+MENU or R1 opens settings. START+SELECT saves and exits.
+
+Launch output is written to log.txt in this folder. Saves are in conf/.
+Licences for the bundled font, image/font libraries and SDL2 are in licenses/.
