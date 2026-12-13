@@ -59,6 +59,7 @@ namespace yokoi
             int width = 0, height = 0;
             uint32_t background_color = 0;
             int marking_alpha = 0;
+            ShadowMode shadow_mode = default_shadow_mode;
             bool operator==(const StillKey &) const = default;
         };
         void draw_layers(const GW_rom &game, const std::vector<Segment> &segments, const UiState &ui,
@@ -72,7 +73,7 @@ namespace yokoi
         void draw_menu(const GW_rom &game, const UiState &ui, const OutputTransform &output);
         void draw_settings(const UiState &ui, bool dim_background);
         void draw_game(const GW_rom &game, const std::vector<Segment> &segments,
-                       const PanelLayout &layout, const OutputTransform &output);
+                       const PanelLayout &layout, const OutputTransform &output, ShadowMode shadow_mode);
 
         SDL_Renderer *renderer_;
         Panel panel_;

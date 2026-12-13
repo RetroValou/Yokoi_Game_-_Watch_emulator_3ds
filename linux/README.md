@@ -336,16 +336,19 @@ A confirms and B cancels. An existing saved state is selected by default.
 
 ### Settings and persistence
 
-Linux version 2.6 appears in the settings footer and startup log.
+Linux version 2.7 appears in the settings footer and startup log.
 Run `./yokoi.aarch64 --version` (or `./build/yokoi --version` on desktop)
-to print `Yokoi Linux 2.6` without loading a ROM pack or initializing SDL.
+to print `Yokoi Linux 2.7` without loading a ROM pack or initializing SDL.
 The Linux version is defined once in `linux/core/yokoi_version.h`;
 Android versioning remains independent.
 
 Both selection and in-game settings offer:
 - Segments: None (0), Light (5), Dark (10).
 - Background: Light Yellow, Light Blue, Greyish, White, Light Green or Cream.
-- Controller layout: Default / RGDS (Default initially), below Background.
+- Shadow: Off, Black (14% opacity), or Colour Match (default, uses the printed
+  artwork's colors at 25% opacity with the same offset as Black). Only affects
+  background artwork shadows enabled by the ROM pack, not LCD segment shadows.
+- Controller layout: Default / RGDS (Default initially).
   See [DEVICES.md](DEVICES.md#controller-layout).
 - Swap screens when a second display is active (off by default).
 
@@ -363,7 +366,8 @@ Under `ports/yokoi/conf/` (or the supplied desktop storage directory):
 - `yokoi_gw_last_game_by_mfr.dat`: last manufacturer and each manufacturer's
   selected game reference. Boot restores the last selection, even after pack
   reordering; a new profile prefers `JR_55`, otherwise the first game.
-- `yokoi_linux_preferences.dat`: screen swap and controller layout (`YLP3`).
+- `yokoi_linux_preferences.dat`: screen swap, controller layout and artwork shadow (`YLP4`).
+  Legacy files default to Colour Match; `YLP3` also retains its controller layout.
   Both legacy `YLP1` and retired `YLP2` files retain screen swap and use the
   Default controller layout; their retired controls/A/B-swap byte is ignored.
 - `yokoi_gw_saves/`: per-game CPU saved states.

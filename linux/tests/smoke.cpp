@@ -664,8 +664,10 @@ static void check_settings(SDL_Renderer *renderer, SDL_Surface *surface, bool du
         check_version_footer(dual ? second_surface : surface);
         const auto menu_items = settings_items(app.ui(), dual);
         assert(menu_items == (dual ?
-            std::vector<Setting>{Setting::segments, Setting::background, Setting::controller_layout, Setting::swap, Setting::exit_app, Setting::close} :
-            std::vector<Setting>{Setting::segments, Setting::background, Setting::controller_layout, Setting::exit_app, Setting::close}));
+            std::vector<Setting>{Setting::segments, Setting::background, Setting::shadow, Setting::controller_layout,
+                                 Setting::swap, Setting::exit_app, Setting::close} :
+            std::vector<Setting>{Setting::segments, Setting::background, Setting::shadow, Setting::controller_layout,
+                                 Setting::exit_app, Setting::close}));
         assert(std::find(menu_items.begin(), menu_items.end(), Setting::quit_game) == menu_items.end());
         assert(std::find(menu_items.begin(), menu_items.end(), Setting::top_only) == menu_items.end());
         assert((std::find(menu_items.begin(), menu_items.end(), Setting::swap) != menu_items.end()) == dual);
@@ -690,6 +692,14 @@ static void check_settings(SDL_Renderer *renderer, SDL_Surface *surface, bool du
             press(app, CTL_DPAD_RIGHT);
             assert(g_settings.background_color == BACKGROUND_PRESETS[i % NUM_BG_PRESETS].color);
         }
+        focus_setting(app, Setting::shadow, dual);
+        assert(app.ui().shadow_mode == ShadowMode::colour_match);
+        press(app, CTL_DPAD_RIGHT);
+        assert(app.ui().shadow_mode == ShadowMode::off);
+        press(app, CTL_DPAD_LEFT);
+        assert(app.ui().shadow_mode == ShadowMode::colour_match);
+        press(app, CTL_DPAD_LEFT);
+        assert(app.ui().shadow_mode == ShadowMode::black);
         if (dual)
         {
             focus_setting(app, Setting::swap, true);
@@ -710,6 +720,7 @@ static void check_settings(SDL_Renderer *renderer, SDL_Surface *surface, bool du
             restored.initialize();
             assert(restored.ui().swap_screens == dual);
             assert(restored.ui().controller_layout == ControllerLayout::rgds);
+            assert(restored.ui().shadow_mode == ShadowMode::black);
             assert(!restored.ui().top_only);
             assert(g_settings.segment_marking_alpha == 5);
             assert(g_settings.background_color == BACKGROUND_PRESETS[0].color);
@@ -727,14 +738,16 @@ static void check_settings(SDL_Renderer *renderer, SDL_Surface *surface, bool du
         press(app, CTL_MENU);
         assert(app.ui().settings_open);
         assert(settings_items(app.ui(), dual) == (dual ?
-            std::vector<Setting>{Setting::segments, Setting::background, Setting::controller_layout, Setting::swap, Setting::quit_game, Setting::close} :
-            std::vector<Setting>{Setting::segments, Setting::background, Setting::controller_layout, Setting::quit_game, Setting::top_only, Setting::close}));
+            std::vector<Setting>{Setting::segments, Setting::background, Setting::shadow, Setting::controller_layout,
+                                 Setting::swap, Setting::quit_game, Setting::close} :
+            std::vector<Setting>{Setting::segments, Setting::background, Setting::shadow, Setting::controller_layout,
+                                 Setting::quit_game, Setting::top_only, Setting::close}));
         focus_setting(app, Setting::controller_layout, dual);
         const PointerId layout_finger{2, 1};
-        app.handle_pointer(layout_finger, 320, 78 + app.ui().settings_row * 50 + 23,
+        app.handle_pointer(layout_finger, 320, settings_row_top + app.ui().settings_row * settings_row_step + 23,
                            PointerPhase::press, dual);
         assert(app.ui().controller_layout == ControllerLayout::standard);
-        app.handle_pointer(layout_finger, 320, 78 + app.ui().settings_row * 50 + 23,
+        app.handle_pointer(layout_finger, 320, settings_row_top + app.ui().settings_row * settings_row_step + 23,
                            PointerPhase::release, dual);
         for (int i = 0; i < 120; ++i) app.tick(CTL_START | CTL_A);
         assert(cpu_snapshot(app.cpu()) == before);
@@ -787,23 +800,40 @@ static void check_lcd_layer_order(SDL_Renderer *renderer, SDL_Surface *surface)
     g_settings.background_color = 0xc8c8c8;
     const std::array<Uint8, 3> fill{200, 200, 200}, color{212, 96, 48};
     const std::array<Uint8, 3> segment_color{24, 24, 24};
+    UiState ui;
+    ui.mode = AppMode::game;
+    ui.top_only = true;
+    const auto check_shadow = [&](GameRenderer &target)
+    {
+        target.draw(artwork, segments, ui);
+        // The packed artwork is mirrored: its right edge is x=480, shifted shadow x=528.
+        const auto sample = pixel(surface, 505, 270);
+        if (!background_info[6] || ui.shadow_mode == ShadowMode::off)
+            assert(sample == fill);
+        else if (ui.shadow_mode == ShadowMode::black)
+            assert(std::all_of(sample.begin(), sample.end(), [](int channel) {
+                return channel >= 170 && channel <= 173;
+            }));
+        else
+        {
+            const std::array<Uint8, 3> blended{203, 174, 162};
+            for (size_t i = 0; i < sample.size(); ++i)
+                assert(std::abs(int(sample[i]) - blended[i]) <= 2);
+        }
+        assert(pixel(surface, 300, 270) == color);
+        assert(pixel(surface, 580, 270) == fill);
+    };
     for (const uint16_t foreground : {0, 1})
     {
         background_info[7] = foreground;
         for (const uint16_t shadow : {0, 1, 0})
         {
             background_info[6] = shadow;
-            graphics.draw(artwork, segments, false);
-            // The packed artwork is mirrored: its right edge is x=480, shifted shadow x=528.
-            const auto sample = pixel(surface, 505, 270);
-            if (shadow)
-                assert(std::all_of(sample.begin(), sample.end(), [](int channel) {
-                    return channel >= 170 && channel <= 173;
-                }));
-            else
-                assert(sample == fill);
-            assert(pixel(surface, 300, 270) == color);
-            assert(pixel(surface, 580, 270) == fill);
+            for (const auto mode : {ShadowMode::black, ShadowMode::colour_match, ShadowMode::off})
+            {
+                ui.shadow_mode = mode;
+                check_shadow(graphics);
+            }
         }
         background_info[6] = 1;
         segments[0].buffer_state = true;
@@ -813,6 +843,15 @@ static void check_lcd_layer_order(SDL_Renderer *renderer, SDL_Surface *surface)
         for (size_t i = 0; i < color.size(); ++i)
             assert(segment_shadow[i] < color[i]);
         segments[0].buffer_state = false;
+    }
+    {
+        GameRenderer cached(renderer);
+        cached.load(artwork);
+        for (const auto mode : {ShadowMode::black, ShadowMode::colour_match, ShadowMode::off})
+        {
+            ui.shadow_mode = mode;
+            check_shadow(cached);
+        }
     }
     info[3] = 1; // Mask sprites keep their RGB and still render over the artwork.
     graphics.load(artwork);
@@ -1151,7 +1190,7 @@ static void check_exit_app(SDL_Renderer *renderer)
                 if (pointer)
                 {
                     const PointerId finger{7, 1};
-                    app.handle_pointer(finger, 320, 78 + app.ui().settings_row * 50 + 23,
+                    app.handle_pointer(finger, 320, settings_row_top + app.ui().settings_row * settings_row_step + 23,
                                        PointerPhase::press, true);
                     app.handle_pointer(finger, 320, 79, PointerPhase::press, true);
                     assert(app.handle_input({}));
@@ -1215,7 +1254,7 @@ static void check_resized_output()
             focus_setting(app, Setting::exit_app, false);
             app.draw();
             int x, y;
-            SDL_RenderLogicalToWindow(renderer, 320, 78 + app.ui().settings_row * 50 + 23, &x, &y);
+            SDL_RenderLogicalToWindow(renderer, 320, settings_row_top + app.ui().settings_row * settings_row_step + 23, &x, &y);
             float logical_x, logical_y;
             SDL_RenderWindowToLogical(renderer, x, y, &logical_x, &logical_y);
             app.handle_pointer({8, 1}, logical_x, logical_y, PointerPhase::press, true);
@@ -1386,11 +1425,13 @@ static void check_persistence_errors()
     UiState preferences;
     preferences.swap_screens = true;
     preferences.controller_layout = ControllerLayout::rgds;
+    preferences.shadow_mode = ShadowMode::off;
     load_display_preferences(preferences);
     assert(!preferences.swap_screens);
     assert(preferences.controller_layout == ControllerLayout::standard);
+    assert(preferences.shadow_mode == ShadowMode::colour_match);
     save_display_preferences(preferences);
-    for (const unsigned char version : {'1', '2'})
+    for (const unsigned char version : {'1', '2', '3'})
     {
         file = std::fopen(preferences_path.c_str(), "wb");
         const unsigned char retired[] = {'Y', 'L', 'P', version, 1, 1};
@@ -1398,27 +1439,33 @@ static void check_persistence_errors()
                std::fclose(file) == 0);
         preferences.swap_screens = false;
         preferences.controller_layout = ControllerLayout::rgds;
+        preferences.shadow_mode = ShadowMode::off;
         load_display_preferences(preferences);
         assert(preferences.swap_screens);
-        assert(preferences.controller_layout == ControllerLayout::standard);
+        assert(preferences.controller_layout == (version == '3' ? ControllerLayout::rgds : ControllerLayout::standard));
+        assert(preferences.shadow_mode == ShadowMode::colour_match);
     }
     preferences.controller_layout = ControllerLayout::rgds;
+    preferences.shadow_mode = ShadowMode::off;
     save_display_preferences(preferences);
     file = std::fopen(preferences_path.c_str(), "rb");
-    std::array<unsigned char, 6> saved{};
+    std::array<unsigned char, 7> saved{};
     assert(file && std::fread(saved.data(), 1, saved.size(), file) == saved.size() &&
            std::fgetc(file) == EOF && std::fclose(file) == 0);
-    const std::array<unsigned char, 6> expected{'Y', 'L', 'P', '3', 1, 1};
+    const std::array<unsigned char, 7> expected{'Y', 'L', 'P', '4', 1, 1, 0};
     assert(saved == expected);
+    preferences.shadow_mode = ShadowMode::black;
     load_display_preferences(preferences);
     assert(preferences.swap_screens);
     assert(preferences.controller_layout == ControllerLayout::rgds);
+    assert(preferences.shadow_mode == ShadowMode::off);
     file = std::fopen(preferences_path.c_str(), "wb");
-    const unsigned char invalid[] = {'Y', 'L', 'P', '3', 1, 2};
+    const unsigned char invalid[] = {'Y', 'L', 'P', '4', 1, 1, 3};
     assert(file && std::fwrite(invalid, 1, sizeof(invalid), file) == sizeof(invalid) &&
            std::fclose(file) == 0);
     load_display_preferences(preferences);
     assert(!preferences.swap_screens && preferences.controller_layout == ControllerLayout::standard);
+    assert(preferences.shadow_mode == ShadowMode::colour_match);
     save_display_preferences(preferences);
     set_storage_root(root + "/nonexistent-parent");
     assert(!save_settings());

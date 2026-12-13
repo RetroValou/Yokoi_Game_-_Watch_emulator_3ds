@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[2]
 binary = Path(os.environ.get('YOKOI_BINARY', root/'linux/build/yokoi'))
 smoke_binary = Path(os.environ.get('YOKOI_SMOKE_BINARY', root/'linux/build/smoke-test'))
 env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
-version_line = 'Yokoi Linux 2.6\n'
+version_line = 'Yokoi Linux 2.7\n'
 with tempfile.TemporaryDirectory(prefix='yokoi-smoke-') as temporary:
     base = Path(temporary)
     result = subprocess.run([str(binary), '--version'], cwd=base,

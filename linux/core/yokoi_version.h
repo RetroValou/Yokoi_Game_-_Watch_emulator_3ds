@@ -2,5 +2,5 @@
 
 namespace yokoi
 {
-    inline constexpr char app_version[] = "2.6";
+    inline constexpr char app_version[] = "2.7";
 }

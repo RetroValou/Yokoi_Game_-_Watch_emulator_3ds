@@ -232,6 +232,13 @@ namespace yokoi
                 throw std::runtime_error("Cannot save background settings");
             break;
         }
+        case Setting::shadow:
+        {
+            const int count = shadow_names.size();
+            ui_.shadow_mode = static_cast<ShadowMode>((static_cast<int>(ui_.shadow_mode) + direction + count) % count);
+            save_display_preferences(ui_);
+            break;
+        }
         case Setting::controller_layout:
             ui_.controller_layout = ui_.controller_layout == ControllerLayout::standard ?
                 ControllerLayout::rgds : ControllerLayout::standard;
@@ -338,9 +345,9 @@ namespace yokoi
             if (phase != PointerPhase::press)
                 return;
             const auto items = settings_items(ui_, dual);
-            if (x >= 64 && x < 576 && y >= 78 && y < 78 + items.size() * 50)
+            if (x >= 64 && x < 576 && y >= settings_row_top && y < settings_row_top + items.size() * settings_row_step)
             {
-                ui_.settings_row = size_t((y - 78) / 50);
+                ui_.settings_row = size_t((y - settings_row_top) / settings_row_step);
                 change_setting(1, true);
             }
             return;

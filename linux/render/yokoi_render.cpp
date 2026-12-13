@@ -117,7 +117,7 @@ namespace yokoi
         if (SDL_GetRendererOutputSize(renderer_, &width, &height) != 0)
             return Cached::unavailable;
         const StillKey key{&game, panel_, ui.top_only, width, height,
-                           g_settings.background_color, g_settings.segment_marking_alpha};
+                           g_settings.background_color, g_settings.segment_marking_alpha, ui.shadow_mode};
         if (!still_ || !(key == still_key_))
         {
             still_.reset(SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
@@ -254,7 +254,7 @@ namespace yokoi
                                   Panel panel, const PanelLayout &layout, const OutputTransform &output)
     {
         if (layout.lcd_count)
-            draw_game(game, segments, layout, output);
+            draw_game(game, segments, layout, output, ui.shadow_mode);
         else if (layers_ == Layers::lit)
             return;
         else if (panel == Panel::bottom)
@@ -329,6 +329,7 @@ namespace yokoi
             {
             case Setting::segments: label = "Segments"; value = segment_names[alpha_index]; break;
             case Setting::background: label = "Background color"; value = BACKGROUND_PRESETS[background_index].name; break;
+            case Setting::shadow: label = "Shadow"; value = shadow_names[static_cast<size_t>(ui.shadow_mode)]; break;
             case Setting::controller_layout:
                 label = "Controller layout";
                 value = ui.controller_layout == ControllerLayout::rgds ? "RGDS" : "Default";
@@ -339,7 +340,7 @@ namespace yokoi
             case Setting::exit_app: label = "Exit App"; break;
             case Setting::close: label = "Close"; break;
             }
-            const float y = 78 + i * 50;
+            const float y = settings_row_top + i * settings_row_step;
             if (i == ui.settings_row)
             {
                 SDL_FRect selected{64, y, 512, 46};
@@ -422,7 +423,7 @@ namespace yokoi
     }
 
     void GameRenderer::draw_game(const GW_rom &game, const std::vector<Segment> &segments,
-                                  const PanelLayout &layout, const OutputTransform &output)
+                                  const PanelLayout &layout, const OutputTransform &output, ShadowMode shadow_mode)
     {
         const auto *info = game.segment_info;
         const auto &size = layout.size;
@@ -474,13 +475,17 @@ namespace yokoi
             SDL_RenderFillRectF(renderer_, &dest);
         }
         // Like Android, cast the artwork's shadow onto the LCD fill before compositing the other layers.
-        if (layers_ != Layers::lit && background_ && background_info && background_info[i_bg_shadow(count)] == 1)
+        if (layers_ != Layers::lit && shadow_mode != ShadowMode::off &&
+            background_ && background_info && background_info[i_bg_shadow(count)] == 1)
         {
             auto *texture = background_.get();
-            require_sdl(SDL_SetTextureColorMod(texture, 0, 0, 0) == 0, "Background shadow color");
-            require_sdl(SDL_SetTextureAlphaMod(texture, 0x24) == 0, "Background shadow opacity");
+            if (shadow_mode == ShadowMode::black)
+                require_sdl(SDL_SetTextureColorMod(texture, 0, 0, 0) == 0, "Background shadow color");
+            const Uint8 opacity = shadow_mode == ShadowMode::black ? 0x24 : 0x40;
+            require_sdl(SDL_SetTextureAlphaMod(texture, opacity) == 0, "Background shadow opacity");
             draw_background(6.f);
-            require_sdl(SDL_SetTextureColorMod(texture, 255, 255, 255) == 0, "Restore background color");
+            if (shadow_mode == ShadowMode::black)
+                require_sdl(SDL_SetTextureColorMod(texture, 255, 255, 255) == 0, "Restore background color");
             require_sdl(SDL_SetTextureAlphaMod(texture, 255) == 0, "Restore background opacity");
         }
         // Match Android's flat composition; the 3DS foreground flag is for parallax.
