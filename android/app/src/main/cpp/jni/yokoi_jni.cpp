@@ -357,6 +357,11 @@ Java_com_retrovalou_yokoi_MainActivity_nativeSetTouchSurfaceSize(JNIEnv*, jclass
     g_touch_height = (int)height;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_retrovalou_yokoi_nativebridge_YokoiNative_nativeSetAudioOutputGainDb(JNIEnv*, jclass, jfloat gain_db) {
+    yokoi_audio_set_output_gain_db((float)gain_db);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_retrovalou_yokoi_MainActivity_nativeGetAudioSampleRate(JNIEnv*, jclass) {
     const int rate = yokoi_audio_get_source_rate();

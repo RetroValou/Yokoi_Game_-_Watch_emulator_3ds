@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -97,15 +98,51 @@ static int audio_ring_read_locked(int16_t* out, int frames) {
     return got;
 }
 
+// Keep the output from holding long runs of exact digital zero. Game & Watch
+// audio is mostly silence between short beeps, and some speaker amps (seen on
+// the Retroid Pocket Duo) pop when they mute or wake on exact silence.
+//
+// Android applies the media volume in its mixer before a 16-bit HAL output, so
+// a fixed tiny dither is rounded back to zero at normal volumes. The dither is
+// therefore scaled by the inverse of the current volume gain, aiming for about
+// +/-3 LSB (around -80 dBFS) after Android's volume: inaudible at any setting.
+// Tested on the Duo: +/-48 LSB at -24 dB (the same post-volume level) removed
+// the pops; DC removal and lower source levels did not.
+constexpr int kDitherHalfDefault = 24; // Matches the tested -24 dB case.
+constexpr int kDitherHalfMax = 512;    // Keeps working down to about -50 dB.
+std::atomic<int> g_dither_half{kDitherHalfDefault};
+
+static void add_silence_dither(int16_t* out, int frames) {
+    thread_local uint32_t state = 0x9E3779B9u;
+    const uint32_t span = 2u * (uint32_t)g_dither_half.load(std::memory_order_relaxed) + 1u;
+    const int offset = 2 * (int)(span / 2u);
+    for (int i = 0; i < frames; i++) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        // Triangular (TPDF) noise from two uniform values.
+        const int d = (int)(state % span) + (int)((state >> 16) % span) - offset;
+        const int v = (int)out[i] + d;
+        out[i] = (int16_t)std::clamp(v, -32768, 32767);
+    }
+}
+
+static void aaudio_fill(int16_t* out, int32_t numFrames);
+
 static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, void* /*userData*/, void* audioData, int32_t numFrames) {
     int16_t* out = reinterpret_cast<int16_t*>(audioData);
     if (!out || numFrames <= 0) {
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
+    aaudio_fill(out, numFrames);
+    add_silence_dither(out, (int)numFrames);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
 
+static void aaudio_fill(int16_t* out, int32_t numFrames) {
     if (!g_aaudio_running.load() || !g_audio_can_run.load()) {
         std::fill(out, out + numFrames, 0);
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        return;
     }
 
     const int out_rate = g_aaudio_output_rate.load();
@@ -116,7 +153,7 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, vo
     }
     if (out_rate <= 0 || source_rate <= 0) {
         std::fill(out, out + numFrames, 0);
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        return;
     }
 
     // Reset/resume resampler state if rates changed.
@@ -135,7 +172,7 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, vo
         if (got < numFrames) {
             std::fill(out + got, out + numFrames, 0);
         }
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        return;
     }
 
     // Linear resample from source_rate to out_rate.
@@ -195,8 +232,6 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, vo
             g_aaudio_rs.src_pos -= (float)adv;
         }
     }
-
-    return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
 static void aaudio_start_stream_locked() {
@@ -252,6 +287,18 @@ static void aaudio_stop_stream_locked() {
     g_aaudio_rs = AAudioResamplerState{};
 }
 } // namespace
+
+void yokoi_audio_set_output_gain_db(float gain_db) {
+    if (std::isnan(gain_db)) {
+        return;
+    }
+    int half = kDitherHalfMax;
+    if (std::isfinite(gain_db)) {
+        const float gain = std::pow(10.0f, std::min(gain_db, 0.0f) / 20.0f);
+        half = (int)std::lround(1.5f / std::max(gain, 1e-6f));
+    }
+    g_dither_half.store(std::clamp(half, 1, kDitherHalfMax), std::memory_order_relaxed);
+}
 
 void yokoi_audio_set_can_run(bool can_run) {
     g_audio_can_run.store(can_run);
@@ -314,6 +361,7 @@ int yokoi_audio_read(int16_t* out, int frames) {
     if (got < frames) {
         std::fill(out + got, out + frames, 0);
     }
+    add_silence_dither(out, frames);
     return frames;
 }
 

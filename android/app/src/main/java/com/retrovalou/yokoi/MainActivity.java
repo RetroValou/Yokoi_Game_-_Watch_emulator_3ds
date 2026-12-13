@@ -33,7 +33,7 @@ import com.retrovalou.yokoi.ui.SettingsMenu;
 
 public final class MainActivity extends Activity {
     private GLSurfaceView glView;
-    private final AudioDriver audioDriver = new AudioDriver();
+    private final AudioDriver audioDriver = new AudioDriver(this);
 
     private final SettingsMenu settingsMenu = new SettingsMenu(this);
 
