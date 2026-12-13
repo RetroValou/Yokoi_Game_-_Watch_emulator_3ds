@@ -58,6 +58,7 @@ public final class YokoiNative {
 
     public static native int nativeGetBackgroundColor();
     public static native void nativeSetBackgroundColor(int rgb);
+    public static native void nativeSetShadowMode(int mode);
 
     public static native int nativeGetSegmentMarkingAlpha();
     public static native void nativeSetSegmentMarkingAlpha(int alpha);

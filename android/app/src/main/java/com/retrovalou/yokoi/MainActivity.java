@@ -26,6 +26,7 @@ import com.retrovalou.yokoi.gl.TextureLoader;
 import com.retrovalou.yokoi.input.ControllerInputRouter;
 import com.retrovalou.yokoi.input.overlay.OverlayControls;
 import com.retrovalou.yokoi.nativebridge.YokoiNative;
+import com.retrovalou.yokoi.prefs.AppPrefs;
 
 import com.retrovalou.yokoi.ui.SettingsMenu;
 
@@ -339,6 +340,7 @@ public final class MainActivity extends Activity {
 
         YokoiNative.nativeSetAssetManager(getAssets());
         YokoiNative.nativeSetStorageRoot(getFilesDir().getAbsolutePath());
+        YokoiNative.nativeSetShadowMode(AppPrefs.getShadowMode(this));
 
         // Attempt to load an external ROM pack from default locations.
         // If not present, the user can import it via the in-app button.

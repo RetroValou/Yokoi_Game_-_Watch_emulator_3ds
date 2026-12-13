@@ -87,6 +87,10 @@ If the emulator starts but shows no games or reports a missing pack, double-chec
 
 ## Android
 
+In **Settings → Shadow**, choose **Off**, **Black** (14% opacity), or
+**Colour Match** (default, 25% opacity). This only affects artwork shadows
+enabled by the ROM pack, not LCD segment shadows.
+
 The emulator is provided as an `.apk` in the latest releases section.
 
 ### Install (APK)

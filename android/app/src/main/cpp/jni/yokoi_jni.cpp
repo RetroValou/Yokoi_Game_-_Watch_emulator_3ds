@@ -47,6 +47,10 @@ namespace {
 constexpr const char* kLogTag = "Yokoi";
 constexpr bool kRenderConsoleOverlay = true;
 
+// Values match Android's saved AppPrefs shadow modes.
+enum class ShadowMode : jint { Off = 0, Black = 1, ColourMatch = 2 };
+std::atomic<ShadowMode> g_shadow_mode{ShadowMode::ColourMatch};
+
 // Verified-correct PNG atlas mapping for this project:
 // - UV origin behaves like "bottom-left", but V must be flipped for OpenGL sampling.
 // - Atlas is mirrored on X and must be flipped horizontally.
@@ -280,6 +284,15 @@ Java_com_retrovalou_yokoi_MainActivity_nativeGetPackFileBytes(JNIEnv* env, jclas
     }
     env->SetByteArrayRegion(out, 0, (jsize)size, reinterpret_cast<const jbyte*>(data));
     return out;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_retrovalou_yokoi_nativebridge_YokoiNative_nativeSetShadowMode(JNIEnv*, jclass, jint mode) {
+    if (mode < static_cast<jint>(ShadowMode::Off) || mode > static_cast<jint>(ShadowMode::ColourMatch)) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "Ignoring invalid shadow mode: %d", mode);
+        return;
+    }
+    g_shadow_mode.store(static_cast<ShadowMode>(mode), std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -824,15 +837,16 @@ static void render_frame(GlResources& r, int panel) {
         const uint16_t* bi = g_game->background_info;
         // Enabled per-title via background_info, same as 3DS.
         const bool want_bg_shadow = (bi[(size_t)(2 + g_nb_screen * 4)] == 1);
+        const auto shadow_mode = g_shadow_mode.load(std::memory_order_relaxed);
 
-        // 3DS-style background shadow (optional per-title flag in background_info).
-        // Draw first, slightly offset and dark with low alpha.
-        if (want_bg_shadow) {
+        if (want_bg_shadow && shadow_mode != ShadowMode::Off) {
             if (r.uAlphaOnly >= 0) {
                 glUniform1f(r.uAlphaOnly, 0.0f);
             }
-            // Faint shadow like the 3DS renderer.
-            glUniform4f(r.uMul, 0.0f, 0.0f, 0.0f, (float)0x24 / 255.0f);
+            const bool black = shadow_mode == ShadowMode::Black;
+            const float rgb = black ? 0.0f : 1.0f;
+            const float alpha = (black ? 0x24 : 0x40) / 255.0f;
+            glUniform4f(r.uMul, rgb, rgb, rgb, alpha);
             static thread_local std::vector<RenderVertex> bg_shadow_verts;
             bg_shadow_verts.clear();
             bg_shadow_verts.reserve(g_nb_screen * 6);
