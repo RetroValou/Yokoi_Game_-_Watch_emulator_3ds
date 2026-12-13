@@ -8,6 +8,8 @@ import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.view.Display;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import com.retrovalou.yokoi.AppModes;
 import com.retrovalou.yokoi.gl.MenuUiTextureBuilder;
@@ -245,6 +247,23 @@ public final class SecondScreenController {
                 return true;
             });
             setContentView(secondGlView);
+        }
+
+        // Touching this display moves input focus to the presentation window, so
+        // buttons and sticks would stop reaching the game. Hand them to the
+        // activity, which routes controller input (and keeps Back from
+        // dismissing this window).
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            return activity.dispatchKeyEvent(event);
+        }
+
+        @Override
+        public boolean dispatchGenericMotionEvent(MotionEvent event) {
+            if (activity.onGenericMotionEvent(event)) {
+                return true;
+            }
+            return super.dispatchGenericMotionEvent(event);
         }
 
         @Override
