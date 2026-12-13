@@ -27,7 +27,8 @@ From the repo root:
     - `make clean` (Optional)
 	- `make`
 
-Output files include `rompack` in their names.
+Output: `Yokoi_Game_Watch_emulator_3ds.3dsx` and
+`Yokoi_Game_Watch_emulator_3ds.cia`. This build requires an external `.ykp` pack.
 
 ### Build (embedded)
 
@@ -37,6 +38,9 @@ This mode builds an app that includes ROMs/assets embedded in the application.
 - Builds both `.3dsx` and `.cia`:
     - `make clean` (Optional)
     - `make EMBEDDED=1`
+
+Output: `Yokoi_Game_Watch_emulator_3ds_embedded.3dsx` and
+`Yokoi_Game_Watch_emulator_3ds_embedded.cia`.
 
 ## Android (Android Studio / Gradle)
 

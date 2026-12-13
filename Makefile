@@ -31,7 +31,7 @@ include $(DEVKITARM)/3ds_rules
 #     - icon.png
 #     - <libctru folder>/default_icon.png
 #---------------------------------------------------------------------------------
-TARGET		:=	$(notdir $(CURDIR))
+TARGET		:=	Yokoi_Game_Watch_emulator_3ds
 BUILD		:=	build
 SOURCES		:=	source  source/std source/std/GW_ROM source/virtual_i_o  source/SM5XX  source/SM5XX/SM5A  source/SM5XX/SM510  source/SM5XX/SM511_SM512
 DATA		:=	data
@@ -64,17 +64,14 @@ ROMPACK_DEFINES += -DYOKOI_ROMPACK_REQUIRED_CONTENT_VERSION=$(ROMPACK_CONTENT_VE
 ifeq ($(strip $(EMBEDDED)),0)
 	SOURCES := $(filter-out source/std/GW_ROM,$(SOURCES))
 	INCLUDES := $(filter-out source/std/GW_ROM,$(INCLUDES))
-	# Suffix output artifacts so pack-only builds are easy to distinguish.
-	TARGET := $(TARGET)_rompack
 	# Pack-only build: do not embed any game textures/ROMs.
 	# We still embed minimal UI textures (font, logo) via romfs so menu text renders.
 	GRAPHICS := gfx
 	ROMFS := romfs
 	GFXBUILD := $(ROMFS)/gfx
 	ROMPACK_UI_GFXFILES := texte_3ds.t3s logo_pioupiou.t3s noise.t3s
-endif
-
-ifneq ($(strip $(EMBEDDED)),0)
+else
+	TARGET := $(TARGET)_embedded
 	ROMPACK_DEFINES += -DYOKOI_EMBEDDED_ASSETS=1
 endif
 
