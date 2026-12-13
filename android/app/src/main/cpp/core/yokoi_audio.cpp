@@ -35,6 +35,12 @@ AAudioStream* g_aaudio_stream = nullptr;
 std::atomic<bool> g_aaudio_running{false};
 std::atomic<int> g_aaudio_output_rate{0};
 
+// Low-latency buffer tuning: start at kInitialBursts bursts and grow by one
+// burst whenever Android reports an underrun, up to the stream's capacity.
+// Only touched from the data callback once the stream has started.
+constexpr int32_t kInitialBursts = 2;
+int32_t g_aaudio_last_xruns = 0;
+
 struct AAudioResamplerState {
     int source_rate = 0;
     int output_rate = 0;
@@ -129,10 +135,27 @@ static void add_silence_dither(int16_t* out, int frames) {
 
 static void aaudio_fill(int16_t* out, int32_t numFrames);
 
-static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, void* /*userData*/, void* audioData, int32_t numFrames) {
+static void aaudio_tune_buffer(AAudioStream* stream) {
+    const int32_t xruns = AAudioStream_getXRunCount(stream);
+    if (xruns <= g_aaudio_last_xruns) {
+        return;
+    }
+    g_aaudio_last_xruns = xruns;
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream);
+    const int32_t size = AAudioStream_getBufferSizeInFrames(stream);
+    const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream);
+    if (burst > 0 && size > 0 && size < capacity) {
+        AAudioStream_setBufferSizeInFrames(stream, std::min(size + burst, capacity));
+    }
+}
+
+static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* stream, void* /*userData*/, void* audioData, int32_t numFrames) {
     int16_t* out = reinterpret_cast<int16_t*>(audioData);
     if (!out || numFrames <= 0) {
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+    if (stream) {
+        aaudio_tune_buffer(stream);
     }
     aaudio_fill(out, numFrames);
     add_silence_dither(out, (int)numFrames);
@@ -265,6 +288,14 @@ static void aaudio_start_stream_locked() {
     g_aaudio_stream = stream;
     const int sr = AAudioStream_getSampleRate(stream);
     g_aaudio_output_rate.store(sr > 0 ? sr : 0);
+
+    // Android defaults to a larger buffer (about 24 ms on the Duo). Start at two
+    // bursts for lower latency; the callback grows it if underruns occur.
+    g_aaudio_last_xruns = 0;
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream);
+    if (burst > 0) {
+        AAudioStream_setBufferSizeInFrames(stream, burst * kInitialBursts);
+    }
 
     // Start.
     if (AAudioStream_requestStart(stream) != AAUDIO_OK) {
