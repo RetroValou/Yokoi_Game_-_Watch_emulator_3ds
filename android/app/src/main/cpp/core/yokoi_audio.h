@@ -6,9 +6,10 @@ class SM5XX;
 
 void yokoi_audio_set_can_run(bool can_run);
 
-// Android media volume in dB for the current output (0 = full, -inf = muted).
-// Scales the anti-silence dither so it survives the system mixer's volume.
-void yokoi_audio_set_output_gain_db(float gain_db);
+// Current output: Android media volume in dB (0 = full, -inf = muted, NaN =
+// unknown) and whether it plays through the built-in speaker. The anti-silence
+// offset is only used on the speaker, scaled so it survives the mixer's volume.
+void yokoi_audio_set_output(float gain_db, bool builtin_speaker);
 
 // Reconfigure source rate and reset buffers based on the current CPU.
 void yokoi_audio_reconfigure_from_cpu(SM5XX* cpu);

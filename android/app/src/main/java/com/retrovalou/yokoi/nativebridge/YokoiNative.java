@@ -53,7 +53,7 @@ public final class YokoiNative {
 
     public static native int nativeGetAudioSampleRate();
     public static native int nativeAudioRead(short[] pcm, int frames);
-    public static native void nativeSetAudioOutputGainDb(float gainDb);
+    public static native void nativeSetAudioOutput(float gainDb, boolean builtinSpeaker);
 
     public static native boolean nativeConsumeTextureReloadRequest();
 

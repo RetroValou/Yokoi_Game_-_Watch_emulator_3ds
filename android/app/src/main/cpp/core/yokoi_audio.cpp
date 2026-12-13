@@ -108,32 +108,31 @@ static int audio_ring_read_locked(int16_t* out, int frames) {
     return got;
 }
 
-// Keep the output from holding long runs of exact digital zero. Game & Watch
-// audio is mostly silence between short beeps, and some speaker amps (seen on
-// the Retroid Pocket Duo) pop when they mute or wake on exact silence.
+// Keep the output from holding exact digital zero. Game & Watch audio is
+// mostly silence between short beeps, and some speaker amps (seen on the
+// Retroid Pocket Duo) pop when they mute or wake on exact silence.
 //
-// Android applies the media volume in its mixer before a 16-bit HAL output, so
-// a fixed tiny dither is rounded back to zero at normal volumes. The dither is
-// therefore scaled by the inverse of the current volume gain, aiming for about
-// +/-3 LSB (around -80 dBFS) after Android's volume: inaudible at any setting.
-// Tested on the Duo: +/-48 LSB at -24 dB (the same post-volume level) removed
-// the pops; DC removal and lower source levels did not.
-constexpr int kDitherHalfDefault = 24; // Matches the tested -24 dB case.
-constexpr int kDitherHalfMax = 512;    // Keeps working down to about -50 dB.
-std::atomic<int> g_dither_half{kDitherHalfDefault};
+// Add a tiny constant offset (DC) instead of noise: a speaker cannot play a
+// constant, so there is nothing to hear on any device, but the amp never sees
+// silence. Tested on the Duo: a +2 LSB offset removed the pops as well as noise
+// did, without the hiss noise caused on other phones (Pixel 10 Pro, RGDS).
+//
+// Android applies the media volume before a 16-bit HAL output, so the offset is
+// scaled by the inverse of the volume gain to stay about 1.5 LSB after it. It
+// is only added on the built-in speaker; headphones never needed it.
+constexpr float kOffsetTarget = 1.5f;        // LSB after Android's volume.
+constexpr float kOffsetDefaultGain = 0.063f; // About -24 dB until Java reports the volume.
+constexpr int kOffsetMax = 2048;             // Keeps working down to about -62 dB.
+std::atomic<int> g_keepalive_offset{(int)(kOffsetTarget / kOffsetDefaultGain + 0.5f)};
+std::atomic<bool> g_keepalive_enabled{true};
 
-static void add_silence_dither(int16_t* out, int frames) {
-    thread_local uint32_t state = 0x9E3779B9u;
-    const uint32_t span = 2u * (uint32_t)g_dither_half.load(std::memory_order_relaxed) + 1u;
-    const int offset = 2 * (int)(span / 2u);
+static void add_silence_keepalive(int16_t* out, int frames) {
+    if (!g_keepalive_enabled.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const int offset = g_keepalive_offset.load(std::memory_order_relaxed);
     for (int i = 0; i < frames; i++) {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        // Triangular (TPDF) noise from two uniform values.
-        const int d = (int)(state % span) + (int)((state >> 16) % span) - offset;
-        const int v = (int)out[i] + d;
-        out[i] = (int16_t)std::clamp(v, -32768, 32767);
+        out[i] = (int16_t)std::min((int)out[i] + offset, 32767);
     }
 }
 
@@ -162,7 +161,7 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* stream, void* 
         aaudio_tune_buffer(stream);
     }
     aaudio_fill(out, numFrames);
-    add_silence_dither(out, (int)numFrames);
+    add_silence_keepalive(out, (int)numFrames);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -344,16 +343,17 @@ static void aaudio_stop_stream_locked() {
 }
 } // namespace
 
-void yokoi_audio_set_output_gain_db(float gain_db) {
+void yokoi_audio_set_output(float gain_db, bool builtin_speaker) {
+    g_keepalive_enabled.store(builtin_speaker, std::memory_order_relaxed);
     if (std::isnan(gain_db)) {
         return;
     }
-    int half = kDitherHalfMax;
+    int offset = kOffsetMax;
     if (std::isfinite(gain_db)) {
         const float gain = std::pow(10.0f, std::min(gain_db, 0.0f) / 20.0f);
-        half = (int)std::lround(1.5f / std::max(gain, 1e-6f));
+        offset = (int)std::lround(kOffsetTarget / std::max(gain, 1e-6f));
     }
-    g_dither_half.store(std::clamp(half, 1, kDitherHalfMax), std::memory_order_relaxed);
+    g_keepalive_offset.store(std::clamp(offset, 2, kOffsetMax), std::memory_order_relaxed);
 }
 
 void yokoi_audio_set_can_run(bool can_run) {
@@ -417,7 +417,7 @@ int yokoi_audio_read(int16_t* out, int frames) {
     if (got < frames) {
         std::fill(out + got, out + frames, 0);
     }
-    add_silence_dither(out, frames);
+    add_silence_keepalive(out, frames);
     return frames;
 }
 

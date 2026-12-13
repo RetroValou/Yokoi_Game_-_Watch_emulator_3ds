@@ -358,8 +358,8 @@ Java_com_retrovalou_yokoi_MainActivity_nativeSetTouchSurfaceSize(JNIEnv*, jclass
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_retrovalou_yokoi_nativebridge_YokoiNative_nativeSetAudioOutputGainDb(JNIEnv*, jclass, jfloat gain_db) {
-    yokoi_audio_set_output_gain_db((float)gain_db);
+Java_com_retrovalou_yokoi_nativebridge_YokoiNative_nativeSetAudioOutput(JNIEnv*, jclass, jfloat gain_db, jboolean builtin_speaker) {
+    yokoi_audio_set_output((float)gain_db, builtin_speaker == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jint JNICALL
