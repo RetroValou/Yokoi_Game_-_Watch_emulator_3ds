@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -33,7 +32,6 @@ import com.retrovalou.yokoi.ui.SettingsMenu;
 
 
 public final class MainActivity extends Activity {
-    public static final String EXTRA_TRACE_MENU = "com.retrovalou.yokoi.TRACE_MENU";
     private GLSurfaceView glView;
     private final AudioDriver audioDriver = new AudioDriver();
 
@@ -160,7 +158,6 @@ public final class MainActivity extends Activity {
         glView.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
         glView.setPreserveEGLContextOnPause(true);
         glView.setRenderer(new GLSurfaceView.Renderer() {
-            private final boolean traceMenu = getIntent().getBooleanExtra(EXTRA_TRACE_MENU, false);
             private int textureGeneration;
             private int uiLastGen = -1;
             private int uiLastMode = -1;
@@ -222,11 +219,6 @@ public final class MainActivity extends Activity {
             public void onDrawFrame(javax.microedition.khronos.opengles.GL10 gl) {
                 try {
                     int gen = YokoiNative.nativeGetTextureGeneration();
-                    boolean traceReload = traceMenu && gen != textureGeneration
-                            && YokoiNative.nativeGetAppMode() != AppModes.MODE_GAME;
-                    if (traceReload) {
-                        Log.e("YokoiMenuTrace", "main reload start gen=" + gen);
-                    }
                     if (gen != textureGeneration) {
                         int[] ids = new int[]{lastSegTexId, lastBgTexId, lastCsTexId, lastUiTexId};
                         for (int id : ids) {
@@ -300,15 +292,6 @@ public final class MainActivity extends Activity {
                         YokoiNative.nativeRenderPanel(0);
                     } else {
                         YokoiNative.nativeRender();
-                    }
-                    if (traceMenu) {
-                        int selectedGen = YokoiNative.nativeGetTextureGeneration();
-                        if (selectedGen != gen && YokoiNative.nativeGetAppMode() != AppModes.MODE_GAME) {
-                            Log.e("YokoiMenuTrace", "main selection changed gen=" + selectedGen);
-                        }
-                        if (traceReload) {
-                            Log.e("YokoiMenuTrace", "main draw done gen=" + gen);
-                        }
                     }
                 } catch (Throwable t) {
                     t.printStackTrace();

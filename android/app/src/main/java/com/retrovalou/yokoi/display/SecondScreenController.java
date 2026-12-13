@@ -7,11 +7,9 @@ import android.hardware.display.DisplayManager;
 import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.Display;
 
 import com.retrovalou.yokoi.AppModes;
-import com.retrovalou.yokoi.MainActivity;
 import com.retrovalou.yokoi.gl.MenuUiTextureBuilder;
 import com.retrovalou.yokoi.gl.TextureInfo;
 import com.retrovalou.yokoi.gl.TextureLoader;
@@ -144,7 +142,6 @@ public final class SecondScreenController {
     }
 
     private final class SecondScreenPresentation extends Presentation {
-        private final boolean traceMenu = activity.getIntent().getBooleanExtra(MainActivity.EXTRA_TRACE_MENU, false);
         private final int[] artworkTextures = new int[3];
         private int secondTextureGeneration;
         private boolean gameArtworkLoaded;
@@ -217,10 +214,6 @@ public final class SecondScreenController {
                     int gen = YokoiNative.nativeGetTextureGeneration();
                     int mode = YokoiNative.nativeGetAppMode();
                     boolean game = mode == AppModes.MODE_GAME;
-                    boolean traceReload = traceMenu && !game && gen != secondTextureGeneration;
-                    if (traceReload) {
-                        Log.e("YokoiMenuTrace", "second reload start gen=" + gen);
-                    }
                     // In menus the top panel only needs UI; the bottom panel only needs the console preview.
                     updateArtwork(gen, game, game || swapped);
                     int choice = YokoiNative.nativeGetMenuLoadChoice();
@@ -240,9 +233,6 @@ public final class SecondScreenController {
 
                     // Secondary display: render the TOP panel (or the BOTTOM panel when swapped).
                     YokoiNative.nativeRenderPanel(swapped ? 1 : 0);
-                    if (traceReload) {
-                        Log.e("YokoiMenuTrace", "second draw done gen=" + gen);
-                    }
                 }
             });
             secondGlView.setOnTouchListener((v, event) -> {
