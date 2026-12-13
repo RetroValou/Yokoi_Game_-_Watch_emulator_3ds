@@ -14,6 +14,7 @@
 #include "std/load_file.h"
 #include "std/GW_ROM.h"
 #include "std/settings.h"
+#include "3ds_preferences.h"
 #include "std/savestate.h"
 #include "std/gw_pack.h"
 #include "std/platform_paths.h"
@@ -654,9 +655,11 @@ bool init_game(SM5XX** cpu, Virtual_Screen* v_screen, Virtual_Sound* v_sound, Vi
 // Settings UI state
 int selected_setting = 0;
 int selected_bg_preset = 0;
-const int NUM_SETTINGS = 2; // Background color and segment marking alpha
+const int NUM_SETTINGS = 3;
+constexpr const char* SHADOW_MODE_NAMES[] = {"Off", "Black", "Colour Match"};
+constexpr int NUM_SHADOW_MODES = sizeof(SHADOW_MODE_NAMES) / sizeof(SHADOW_MODE_NAMES[0]);
 
-void update_settings_display(Virtual_Screen* v_screen) {
+void update_settings_display(Virtual_Screen* v_screen, bool save_failed = false) {
     v_screen->delete_all_text();
     v_screen->delete_all_img();
 
@@ -688,11 +691,18 @@ void update_settings_display(Virtual_Screen* v_screen) {
         alpha_text = "> " + alpha_text + " <";
     }
     v_screen->set_text(alpha_text, text_offset_x, 90, 0, 1);
+
+    std::string shadow_text = "Shadow: ";
+    shadow_text += SHADOW_MODE_NAMES[static_cast<int>(g_artwork_shadow_mode)];
+    if (selected_setting == 2) {
+        shadow_text = "> " + shadow_text + " <";
+    }
+    v_screen->set_text(shadow_text, text_offset_x, 120, 0, 1);
     
     // Instructions
     v_screen->set_text("UP/DOWN: Select setting", text_offset_x, 140, 1, 1);
     v_screen->set_text("LEFT/RIGHT: Change value", text_offset_x, 150, 1, 1);
-    v_screen->set_text("A: Save & Return", text_offset_x, 170, 1, 1);
+    v_screen->set_text(save_failed ? "Save failed. Press A to retry." : "A: Save & Return", text_offset_x, 170, 1, 1);
     v_screen->set_text("B: Cancel", text_offset_x, 180, 1, 1);
     v_screen->set_text("X: Reset to defaults", text_offset_x, 190, 1, 1);
     v_screen->set_text("Y: Credits", text_offset_x, 210, 1, 1);
@@ -719,16 +729,7 @@ bool handle_settings_input(Virtual_Screen* v_screen, Input_Manager_3ds* input_ma
     
 
     // Time wait before change value
-    uint64_t time_check = 0;
-    switch (selected_setting) {
-        case 0: // Background color preset
-            time_check = _TIME_MOVE_MENU_;
-            break;
-        
-        case 1: // Segment marking alpha
-            time_check = _TIME_MOVE_VALUE_SETTING_;
-            break;
-    }
+    const uint64_t time_check = selected_setting == 1 ? _TIME_MOVE_VALUE_SETTING_ : _TIME_MOVE_MENU_;
 
     if (input_manager->input_Held_Increase(KEY_DRIGHT, time_check)) {
         if (selected_setting == 0) {
@@ -739,6 +740,10 @@ bool handle_settings_input(Virtual_Screen* v_screen, Input_Manager_3ds* input_ma
         else if (selected_setting == 1) {
             // Segment marking alpha
             g_settings.segment_marking_alpha = (g_settings.segment_marking_alpha + 1) % 256;
+        }
+        else {
+            g_artwork_shadow_mode = static_cast<ArtworkShadowMode>(
+                (static_cast<int>(g_artwork_shadow_mode) + 1) % NUM_SHADOW_MODES);
         }
         update_settings_display(v_screen);
     }
@@ -752,24 +757,32 @@ bool handle_settings_input(Virtual_Screen* v_screen, Input_Manager_3ds* input_ma
             // Segment marking alpha
             g_settings.segment_marking_alpha = (g_settings.segment_marking_alpha - 1 + 256) % 256;
         }
+        else {
+            g_artwork_shadow_mode = static_cast<ArtworkShadowMode>(
+                (static_cast<int>(g_artwork_shadow_mode) - 1 + NUM_SHADOW_MODES) % NUM_SHADOW_MODES);
+        }
         update_settings_display(v_screen);
     }
     
     // Save and return
     if (input_manager->input_justPressed(KEY_A)) {
-        save_settings();
-        return true; // Exit settings
+        if (save_settings() && save_artwork_shadow_mode()) {
+            return true; // Exit settings
+        }
+        update_settings_display(v_screen, true);
     }
     
     // Cancel (don't save)
     if (input_manager->input_justPressed(KEY_B)) {
         load_settings(); // Reload original settings
+        load_artwork_shadow_mode();
         return true; // Exit settings
     }
     
     // Reset to defaults
     if (input_manager->input_justPressed(KEY_X)) {
         reset_settings_to_default();
+        g_artwork_shadow_mode = default_artwork_shadow_mode;
         update_settings_display(v_screen);
         sleep_us_p(200000);
     }
@@ -826,6 +839,7 @@ int main()
 
     // Load settings on startup
     load_settings();
+    load_artwork_shadow_mode();
 	YOKOI_LOG("main: settings loaded");
 
 #if defined(YOKOI_SHOW_MSG_ROM) && !defined(YOKOI_EMBEDDED_ASSETS)

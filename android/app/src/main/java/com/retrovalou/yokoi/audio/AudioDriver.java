@@ -1,9 +1,16 @@
 package com.retrovalou.yokoi.audio;
 
+import android.content.Context;
+import android.database.ContentObserver;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 
 import com.retrovalou.yokoi.nativebridge.YokoiNative;
 
@@ -12,7 +19,68 @@ public final class AudioDriver {
     private Thread audioThread;
     private volatile boolean audioRunning;
 
+    private final Context context;
+    private ContentObserver volumeObserver;
+
+    /** The context is only used once audio starts, after the activity is created. */
+    public AudioDriver(Context context) {
+        this.context = context;
+    }
+
+    /**
+     * Tells native audio the current media volume, so its anti-silence dither
+     * stays audible to the speaker amp (about -80 dBFS) after Android's mixer
+     * applies the volume. See add_silence_dither in yokoi_audio.cpp.
+     */
+    private void updateOutputGain() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return; // Native keeps its tested default.
+        }
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return;
+            }
+            int index = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            float db = am.getStreamVolumeDb(
+                    AudioManager.STREAM_MUSIC, index, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+            YokoiNative.nativeSetAudioOutputGainDb(db);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void startVolumeTracking() {
+        updateOutputGain();
+        if (volumeObserver != null) {
+            return;
+        }
+        volumeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                updateOutputGain();
+            }
+        };
+        try {
+            context.getContentResolver().registerContentObserver(
+                    Settings.System.CONTENT_URI, true, volumeObserver);
+        } catch (Throwable ignored) {
+            volumeObserver = null;
+        }
+    }
+
+    private void stopVolumeTracking() {
+        if (volumeObserver == null) {
+            return;
+        }
+        try {
+            context.getContentResolver().unregisterContentObserver(volumeObserver);
+        } catch (Throwable ignored) {
+        }
+        volumeObserver = null;
+    }
+
     public void stop() {
+        stopVolumeTracking();
         try {
             YokoiNative.nativeStopAaudio();
         } catch (Throwable ignored) {
@@ -39,6 +107,7 @@ public final class AudioDriver {
     }
 
     public void startIfNeeded() {
+        startVolumeTracking();
         try {
             YokoiNative.nativeStartAaudio();
             return;

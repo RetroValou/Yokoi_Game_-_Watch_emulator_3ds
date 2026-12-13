@@ -8,6 +8,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -61,6 +62,8 @@ public final class SettingsMenu {
             5,
             10,
     };
+
+    private static final String[] SHADOW_MODE_NAMES = {"Off", "Black", "Colour Match"};
 
     public SettingsMenu(Activity activity) {
         this.activity = activity;
@@ -169,6 +172,35 @@ public final class SettingsMenu {
             }
         });
 
+        TextView shadowLabel = new TextView(activity);
+        shadowLabel.setText("Shadow");
+        LinearLayout.LayoutParams shadowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        shadowLp.topMargin = pad / 2;
+        shadowLabel.setLayoutParams(shadowLp);
+        root.addView(shadowLabel);
+
+        Spinner shadowSpinner = new Spinner(activity);
+        ArrayAdapter<String> shadowAdapter = new ArrayAdapter<>(activity, android.R.layout.simple_spinner_item, SHADOW_MODE_NAMES);
+        shadowAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        shadowSpinner.setAdapter(shadowAdapter);
+        shadowSpinner.setSelection(AppPrefs.getShadowMode(activity));
+        root.addView(shadowSpinner);
+        shadowSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position != AppPrefs.getShadowMode(activity)) {
+                    AppPrefs.setShadowMode(activity, position);
+                    YokoiNative.nativeSetShadowMode(position);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
         TextView overlayLabel = new TextView(activity);
         overlayLabel.setText("On-screen controls");
         LinearLayout.LayoutParams overlayLabelLp = new LinearLayout.LayoutParams(
@@ -261,7 +293,9 @@ public final class SettingsMenu {
 
         MaterialAlertDialogBuilder b = new MaterialAlertDialogBuilder(activity);
         b.setTitle("Settings - Yokoi " + BuildConfig.VERSION_NAME);
-        b.setView(root);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(root);
+        b.setView(scroll);
         b.setCancelable(true);
 
         dialog = b.create();

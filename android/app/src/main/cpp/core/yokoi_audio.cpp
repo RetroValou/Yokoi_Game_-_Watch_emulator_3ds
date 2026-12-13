@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "SM5XX/SM5XX.h"
@@ -32,7 +34,16 @@ bool g_audio_curr_value = false;
 std::mutex g_aaudio_mutex;
 AAudioStream* g_aaudio_stream = nullptr;
 std::atomic<bool> g_aaudio_running{false};
+// True between yokoi_aaudio_start_stream() and yokoi_aaudio_stop_stream(), so a
+// late disconnect does not reopen audio the app has already stopped.
+std::atomic<bool> g_aaudio_wanted{false};
 std::atomic<int> g_aaudio_output_rate{0};
+
+// Low-latency buffer tuning: start at kInitialBursts bursts and grow by one
+// burst whenever Android reports an underrun, up to the stream's capacity.
+// Only touched from the data callback once the stream has started.
+constexpr int32_t kInitialBursts = 2;
+int32_t g_aaudio_last_xruns = 0;
 
 struct AAudioResamplerState {
     int source_rate = 0;
@@ -97,15 +108,68 @@ static int audio_ring_read_locked(int16_t* out, int frames) {
     return got;
 }
 
-static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, void* /*userData*/, void* audioData, int32_t numFrames) {
+// Keep the output from holding long runs of exact digital zero. Game & Watch
+// audio is mostly silence between short beeps, and some speaker amps (seen on
+// the Retroid Pocket Duo) pop when they mute or wake on exact silence.
+//
+// Android applies the media volume in its mixer before a 16-bit HAL output, so
+// a fixed tiny dither is rounded back to zero at normal volumes. The dither is
+// therefore scaled by the inverse of the current volume gain, aiming for about
+// +/-3 LSB (around -80 dBFS) after Android's volume: inaudible at any setting.
+// Tested on the Duo: +/-48 LSB at -24 dB (the same post-volume level) removed
+// the pops; DC removal and lower source levels did not.
+constexpr int kDitherHalfDefault = 24; // Matches the tested -24 dB case.
+constexpr int kDitherHalfMax = 512;    // Keeps working down to about -50 dB.
+std::atomic<int> g_dither_half{kDitherHalfDefault};
+
+static void add_silence_dither(int16_t* out, int frames) {
+    thread_local uint32_t state = 0x9E3779B9u;
+    const uint32_t span = 2u * (uint32_t)g_dither_half.load(std::memory_order_relaxed) + 1u;
+    const int offset = 2 * (int)(span / 2u);
+    for (int i = 0; i < frames; i++) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        // Triangular (TPDF) noise from two uniform values.
+        const int d = (int)(state % span) + (int)((state >> 16) % span) - offset;
+        const int v = (int)out[i] + d;
+        out[i] = (int16_t)std::clamp(v, -32768, 32767);
+    }
+}
+
+static void aaudio_fill(int16_t* out, int32_t numFrames);
+
+static void aaudio_tune_buffer(AAudioStream* stream) {
+    const int32_t xruns = AAudioStream_getXRunCount(stream);
+    if (xruns <= g_aaudio_last_xruns) {
+        return;
+    }
+    g_aaudio_last_xruns = xruns;
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream);
+    const int32_t size = AAudioStream_getBufferSizeInFrames(stream);
+    const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream);
+    if (burst > 0 && size > 0 && size < capacity) {
+        AAudioStream_setBufferSizeInFrames(stream, std::min(size + burst, capacity));
+    }
+}
+
+static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* stream, void* /*userData*/, void* audioData, int32_t numFrames) {
     int16_t* out = reinterpret_cast<int16_t*>(audioData);
     if (!out || numFrames <= 0) {
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
+    if (stream) {
+        aaudio_tune_buffer(stream);
+    }
+    aaudio_fill(out, numFrames);
+    add_silence_dither(out, (int)numFrames);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
 
+static void aaudio_fill(int16_t* out, int32_t numFrames) {
     if (!g_aaudio_running.load() || !g_audio_can_run.load()) {
         std::fill(out, out + numFrames, 0);
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        return;
     }
 
     const int out_rate = g_aaudio_output_rate.load();
@@ -116,7 +180,7 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, vo
     }
     if (out_rate <= 0 || source_rate <= 0) {
         std::fill(out, out + numFrames, 0);
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        return;
     }
 
     // Reset/resume resampler state if rates changed.
@@ -135,7 +199,7 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, vo
         if (got < numFrames) {
             std::fill(out + got, out + numFrames, 0);
         }
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        return;
     }
 
     // Linear resample from source_rate to out_rate.
@@ -195,8 +259,26 @@ static aaudio_data_callback_result_t aaudio_data_cb(AAudioStream* /*stream*/, vo
             g_aaudio_rs.src_pos -= (float)adv;
         }
     }
+}
 
-    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+static void aaudio_start_stream_locked();
+static void aaudio_stop_stream_locked();
+
+// Android disconnects the stream when the output device changes (for example
+// plugging in or removing headphones). AAudio does not reopen it, and a stream
+// cannot be closed from its own callback, so reopen it on a helper thread.
+static void aaudio_error_cb(AAudioStream* stream, void* /*userData*/, aaudio_result_t error) {
+    if (error != AAUDIO_ERROR_DISCONNECTED) {
+        return;
+    }
+    std::thread([stream] {
+        std::lock_guard<std::mutex> lock(g_aaudio_mutex);
+        if (!g_aaudio_wanted.load() || g_aaudio_stream != stream) {
+            return; // Stopped or already replaced.
+        }
+        aaudio_stop_stream_locked();
+        aaudio_start_stream_locked();
+    }).detach();
 }
 
 static void aaudio_start_stream_locked() {
@@ -217,6 +299,7 @@ static void aaudio_start_stream_locked() {
     // Let the system pick the native rate (we resample if needed).
     AAudioStreamBuilder_setSampleRate(builder, 0);
     AAudioStreamBuilder_setDataCallback(builder, aaudio_data_cb, nullptr);
+    AAudioStreamBuilder_setErrorCallback(builder, aaudio_error_cb, nullptr);
 
     AAudioStream* stream = nullptr;
     aaudio_result_t openRes = AAudioStreamBuilder_openStream(builder, &stream);
@@ -230,6 +313,14 @@ static void aaudio_start_stream_locked() {
     g_aaudio_stream = stream;
     const int sr = AAudioStream_getSampleRate(stream);
     g_aaudio_output_rate.store(sr > 0 ? sr : 0);
+
+    // Android defaults to a larger buffer (about 24 ms on the Duo). Start at two
+    // bursts for lower latency; the callback grows it if underruns occur.
+    g_aaudio_last_xruns = 0;
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream);
+    if (burst > 0) {
+        AAudioStream_setBufferSizeInFrames(stream, burst * kInitialBursts);
+    }
 
     // Start.
     if (AAudioStream_requestStart(stream) != AAUDIO_OK) {
@@ -252,6 +343,18 @@ static void aaudio_stop_stream_locked() {
     g_aaudio_rs = AAudioResamplerState{};
 }
 } // namespace
+
+void yokoi_audio_set_output_gain_db(float gain_db) {
+    if (std::isnan(gain_db)) {
+        return;
+    }
+    int half = kDitherHalfMax;
+    if (std::isfinite(gain_db)) {
+        const float gain = std::pow(10.0f, std::min(gain_db, 0.0f) / 20.0f);
+        half = (int)std::lround(1.5f / std::max(gain, 1e-6f));
+    }
+    g_dither_half.store(std::clamp(half, 1, kDitherHalfMax), std::memory_order_relaxed);
+}
 
 void yokoi_audio_set_can_run(bool can_run) {
     g_audio_can_run.store(can_run);
@@ -314,15 +417,18 @@ int yokoi_audio_read(int16_t* out, int frames) {
     if (got < frames) {
         std::fill(out + got, out + frames, 0);
     }
+    add_silence_dither(out, frames);
     return frames;
 }
 
 void yokoi_aaudio_start_stream() {
     std::lock_guard<std::mutex> lock(g_aaudio_mutex);
+    g_aaudio_wanted.store(true);
     aaudio_start_stream_locked();
 }
 
 void yokoi_aaudio_stop_stream() {
     std::lock_guard<std::mutex> lock(g_aaudio_mutex);
+    g_aaudio_wanted.store(false);
     aaudio_stop_stream_locked();
 }

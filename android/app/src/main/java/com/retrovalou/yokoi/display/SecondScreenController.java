@@ -8,6 +8,8 @@ import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.view.Display;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import com.retrovalou.yokoi.AppModes;
 import com.retrovalou.yokoi.gl.MenuUiTextureBuilder;
@@ -142,7 +144,10 @@ public final class SecondScreenController {
     }
 
     private final class SecondScreenPresentation extends Presentation {
+        private final int[] artworkTextures = new int[3];
         private int secondTextureGeneration;
+        private boolean gameArtworkLoaded;
+        private boolean consoleArtworkLoaded;
         private int secondUiTexId;
         private int uiLastGen;
         private int uiLastMode;
@@ -150,6 +155,34 @@ public final class SecondScreenController {
 
         SecondScreenPresentation(Context outerContext, Display display) {
             super(outerContext, display);
+        }
+
+        private TextureInfo loadArtwork(String[] names, int index) {
+            String name = (names != null && names.length > index) ? names[index] : "";
+            return TextureLoader.loadTextureFromPngBytesOrAsset(
+                    activity.getAssets(), name, YokoiNative.nativeGetPackFileBytes(name));
+        }
+
+        private void updateArtwork(int gen, boolean game, boolean console) {
+            if (gen == secondTextureGeneration && game == gameArtworkLoaded && console == consoleArtworkLoaded) {
+                return;
+            }
+            GLES30.glDeleteTextures(artworkTextures.length, artworkTextures, 0);
+            TextureInfo empty = new TextureInfo(0, 0, 0);
+            String[] names = (game || console) ? YokoiNative.nativeGetTextureAssetNames() : null;
+            TextureInfo seg = game ? loadArtwork(names, 0) : empty;
+            TextureInfo bg = game ? loadArtwork(names, 1) : empty;
+            TextureInfo cs = console ? loadArtwork(names, 2) : empty;
+            artworkTextures[0] = seg.id;
+            artworkTextures[1] = bg.id;
+            artworkTextures[2] = cs.id;
+            YokoiNative.nativeSetTextures(
+                    seg.id, seg.width, seg.height,
+                    bg.id, bg.width, bg.height,
+                    cs.id, cs.width, cs.height);
+            secondTextureGeneration = gen;
+            gameArtworkLoaded = game;
+            consoleArtworkLoaded = console;
         }
 
         @Override
@@ -163,30 +196,10 @@ public final class SecondScreenController {
                 @Override
                 public void onSurfaceCreated(javax.microedition.khronos.opengles.GL10 gl, javax.microedition.khronos.egl.EGLConfig config) {
                     YokoiNative.nativeInit();
-
-                    // Load textures in this GL context too (dual-display devices commonly do NOT share textures).
-                    String[] names = YokoiNative.nativeGetTextureAssetNames();
-                    String segName = (names != null && names.length > 0) ? names[0] : "";
-                    String bgName = (names != null && names.length > 1) ? names[1] : "";
-                    String csName = (names != null && names.length > 2) ? names[2] : "";
-
-                    TextureInfo seg = TextureLoader.loadTextureFromPngBytesOrAsset(activity.getAssets(), segName, YokoiNative.nativeGetPackFileBytes(segName));
-                    TextureInfo bg = TextureLoader.loadTextureFromPngBytesOrAsset(activity.getAssets(), bgName, YokoiNative.nativeGetPackFileBytes(bgName));
-                    TextureInfo cs = TextureLoader.loadTextureFromPngBytesOrAsset(activity.getAssets(), csName, YokoiNative.nativeGetPackFileBytes(csName));
-
-                    YokoiNative.nativeSetTextures(
-                            seg.id, seg.width, seg.height,
-                            bg.id, bg.width, bg.height,
-                            cs.id, cs.width, cs.height);
-
-                    TextureInfo ui = MenuUiTextureBuilder.buildMenuUiTexture();
-                    secondUiTexId = ui.id;
-                    YokoiNative.nativeSetUiTexture(ui.id, ui.width, ui.height);
-
-                    secondTextureGeneration = YokoiNative.nativeGetTextureGeneration();
-                    uiLastGen = secondTextureGeneration;
-                    uiLastMode = YokoiNative.nativeGetAppMode();
-                    uiLastChoice = YokoiNative.nativeGetMenuLoadChoice();
+                    java.util.Arrays.fill(artworkTextures, 0);
+                    secondTextureGeneration = 0;
+                    secondUiTexId = 0;
+                    uiLastMode = -1;
                 }
 
                 @Override
@@ -199,37 +212,14 @@ public final class SecondScreenController {
                     if (!dualDisplayEnabled) {
                         return;
                     }
+                    boolean swapped = swapScreens;
                     int gen = YokoiNative.nativeGetTextureGeneration();
-                    if (gen != secondTextureGeneration) {
-                        String[] names = YokoiNative.nativeGetTextureAssetNames();
-                        String segName = (names != null && names.length > 0) ? names[0] : "";
-                        String bgName = (names != null && names.length > 1) ? names[1] : "";
-                        String csName = (names != null && names.length > 2) ? names[2] : "";
-
-                        TextureInfo seg = TextureLoader.loadTextureFromPngBytesOrAsset(activity.getAssets(), segName, YokoiNative.nativeGetPackFileBytes(segName));
-                        TextureInfo bg = TextureLoader.loadTextureFromPngBytesOrAsset(activity.getAssets(), bgName, YokoiNative.nativeGetPackFileBytes(bgName));
-                        TextureInfo cs = TextureLoader.loadTextureFromPngBytesOrAsset(activity.getAssets(), csName, YokoiNative.nativeGetPackFileBytes(csName));
-
-                        YokoiNative.nativeSetTextures(
-                                seg.id, seg.width, seg.height,
-                                bg.id, bg.width, bg.height,
-                                cs.id, cs.width, cs.height);
-
-                        if (secondUiTexId != 0) {
-                            int[] t = new int[]{secondUiTexId};
-                            GLES30.glDeleteTextures(1, t, 0);
-                            secondUiTexId = 0;
-                        }
-                        TextureInfo ui = MenuUiTextureBuilder.buildMenuUiTexture();
-                        secondUiTexId = ui.id;
-                        YokoiNative.nativeSetUiTexture(ui.id, ui.width, ui.height);
-                        secondTextureGeneration = gen;
-                        uiLastGen = gen;
-                    }
-
                     int mode = YokoiNative.nativeGetAppMode();
+                    boolean game = mode == AppModes.MODE_GAME;
+                    // In menus the top panel only needs UI; the bottom panel only needs the console preview.
+                    updateArtwork(gen, game, game || swapped);
                     int choice = YokoiNative.nativeGetMenuLoadChoice();
-                    if (mode != AppModes.MODE_GAME && (mode != uiLastMode || choice != uiLastChoice || gen != uiLastGen)) {
+                    if (!game && !swapped && (mode != uiLastMode || choice != uiLastChoice || gen != uiLastGen)) {
                         if (secondUiTexId != 0) {
                             int[] t = new int[]{secondUiTexId};
                             GLES30.glDeleteTextures(1, t, 0);
@@ -244,7 +234,7 @@ public final class SecondScreenController {
                     }
 
                     // Secondary display: render the TOP panel (or the BOTTOM panel when swapped).
-                    YokoiNative.nativeRenderPanel(swapScreens ? 1 : 0);
+                    YokoiNative.nativeRenderPanel(swapped ? 1 : 0);
                 }
             });
             secondGlView.setOnTouchListener((v, event) -> {
@@ -257,6 +247,23 @@ public final class SecondScreenController {
                 return true;
             });
             setContentView(secondGlView);
+        }
+
+        // Touching this display moves input focus to the presentation window, so
+        // buttons and sticks would stop reaching the game. Hand them to the
+        // activity, which routes controller input (and keeps Back from
+        // dismissing this window).
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            return activity.dispatchKeyEvent(event);
+        }
+
+        @Override
+        public boolean dispatchGenericMotionEvent(MotionEvent event) {
+            if (activity.onGenericMotionEvent(event)) {
+                return true;
+            }
+            return super.dispatchGenericMotionEvent(event);
         }
 
         @Override

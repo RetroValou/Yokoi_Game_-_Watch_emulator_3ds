@@ -3,6 +3,7 @@
 #include <string>
 
 #include "virtual_i_o/3ds_screen.h"
+#include "3ds_preferences.h"
 #include "std/timer.h"
 #include "std/GW_info_reader.h"
 #include "std/gw_pack.h"
@@ -807,9 +808,19 @@ void Virtual_Screen::create_shadow(int nb_render, int i_render, int curr_screen)
 
 
     // Shadow Background
-    if(img_background && background_info[i_bg_shadow(nb_screen)] == 1){ 
+    if(img_background && background_info[i_bg_shadow(nb_screen)] == 1 &&
+       g_artwork_shadow_mode != ArtworkShadowMode::off){
         C3D_TexBind(0, &background);
-        change_alpha_color_environnement(0x000000, 0x24);
+        if(g_artwork_shadow_mode == ArtworkShadowMode::black){
+            change_alpha_color_environnement(0x000000, 0x24);
+        }
+        else {
+            set_base_environnement();
+            C3D_TexEnv* env = C3D_GetTexEnv(0);
+            C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, GPU_CONSTANT);
+            C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
+            C3D_TexEnvColor(env, 0x40ffffff);
+        }
 
         default_decal = (eye_offset_value != 0) ? 3 : ((background_info[i_bg_in_front(nb_screen)] == 1) ? 3: 2);
 

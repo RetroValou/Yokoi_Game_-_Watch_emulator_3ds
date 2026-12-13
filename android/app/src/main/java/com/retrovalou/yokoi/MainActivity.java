@@ -26,13 +26,14 @@ import com.retrovalou.yokoi.gl.TextureLoader;
 import com.retrovalou.yokoi.input.ControllerInputRouter;
 import com.retrovalou.yokoi.input.overlay.OverlayControls;
 import com.retrovalou.yokoi.nativebridge.YokoiNative;
+import com.retrovalou.yokoi.prefs.AppPrefs;
 
 import com.retrovalou.yokoi.ui.SettingsMenu;
 
 
 public final class MainActivity extends Activity {
     private GLSurfaceView glView;
-    private final AudioDriver audioDriver = new AudioDriver();
+    private final AudioDriver audioDriver = new AudioDriver(this);
 
     private final SettingsMenu settingsMenu = new SettingsMenu(this);
 
@@ -253,8 +254,11 @@ public final class MainActivity extends Activity {
                         lastUiTexId = ui.id;
                         YokoiNative.nativeSetUiTexture(ui.id, ui.width, ui.height);
 
-                        audioDriver.stop();
-                        audioDriver.startIfNeeded();
+                        // Browsing changes the preview, not the running game's audio.
+                        if (YokoiNative.nativeGetAppMode() == AppModes.MODE_GAME) {
+                            audioDriver.stop();
+                            audioDriver.startIfNeeded();
+                        }
 
                         textureGeneration = gen;
                         uiLastGen = gen;
@@ -339,6 +343,7 @@ public final class MainActivity extends Activity {
 
         YokoiNative.nativeSetAssetManager(getAssets());
         YokoiNative.nativeSetStorageRoot(getFilesDir().getAbsolutePath());
+        YokoiNative.nativeSetShadowMode(AppPrefs.getShadowMode(this));
 
         // Attempt to load an external ROM pack from default locations.
         // If not present, the user can import it via the in-app button.

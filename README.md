@@ -48,6 +48,11 @@ Installation requires both the application and a rompack with the games.
 
 ## 3DS
 
+In **Settings → Shadow**, choose **Off**, **Black** (14% opacity), or
+**Colour Match** (default, 25% opacity). This only affects artwork shadows
+enabled by the ROM pack. Camera mode still skips shadows. The choice is saved
+separately in `sdmc:/3ds/yokoi_3ds_shadow.dat`.
+
 The emulator is provided as `.cia` and `.3dsx` files for 3DS.
 
 ### Install (CIA)
@@ -86,6 +91,10 @@ The rompack is **not provided**, you will need to generate your own from MAME ro
 If the emulator starts but shows no games or reports a missing pack, double-check the filename and location exactly match the path above.
 
 ## Android
+
+In **Settings → Shadow**, choose **Off**, **Black** (14% opacity), or
+**Colour Match** (default, 25% opacity). This only affects artwork shadows
+enabled by the ROM pack, not LCD segment shadows.
 
 The emulator is provided as an `.apk` in the latest releases section.
 
