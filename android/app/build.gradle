@@ -81,6 +81,15 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withBuildType('release')) { variant ->
+        variant.outputs.each { output ->
+            // AGP 9.0 exposes the APK filename on the output implementation only.
+            output.outputFileName.set('Yokoi_Game_Watch_emulator_Android.apk')
+        }
+    }
+}
+
 dependencies {
     implementation 'com.google.android.material:material:1.12.0'
 }
