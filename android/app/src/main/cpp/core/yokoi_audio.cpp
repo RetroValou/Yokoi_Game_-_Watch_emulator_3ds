@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "SM5XX/SM5XX.h"
@@ -33,6 +34,9 @@ bool g_audio_curr_value = false;
 std::mutex g_aaudio_mutex;
 AAudioStream* g_aaudio_stream = nullptr;
 std::atomic<bool> g_aaudio_running{false};
+// True between yokoi_aaudio_start_stream() and yokoi_aaudio_stop_stream(), so a
+// late disconnect does not reopen audio the app has already stopped.
+std::atomic<bool> g_aaudio_wanted{false};
 std::atomic<int> g_aaudio_output_rate{0};
 
 // Low-latency buffer tuning: start at kInitialBursts bursts and grow by one
@@ -257,6 +261,26 @@ static void aaudio_fill(int16_t* out, int32_t numFrames) {
     }
 }
 
+static void aaudio_start_stream_locked();
+static void aaudio_stop_stream_locked();
+
+// Android disconnects the stream when the output device changes (for example
+// plugging in or removing headphones). AAudio does not reopen it, and a stream
+// cannot be closed from its own callback, so reopen it on a helper thread.
+static void aaudio_error_cb(AAudioStream* stream, void* /*userData*/, aaudio_result_t error) {
+    if (error != AAUDIO_ERROR_DISCONNECTED) {
+        return;
+    }
+    std::thread([stream] {
+        std::lock_guard<std::mutex> lock(g_aaudio_mutex);
+        if (!g_aaudio_wanted.load() || g_aaudio_stream != stream) {
+            return; // Stopped or already replaced.
+        }
+        aaudio_stop_stream_locked();
+        aaudio_start_stream_locked();
+    }).detach();
+}
+
 static void aaudio_start_stream_locked() {
     if (g_aaudio_stream) {
         return;
@@ -275,6 +299,7 @@ static void aaudio_start_stream_locked() {
     // Let the system pick the native rate (we resample if needed).
     AAudioStreamBuilder_setSampleRate(builder, 0);
     AAudioStreamBuilder_setDataCallback(builder, aaudio_data_cb, nullptr);
+    AAudioStreamBuilder_setErrorCallback(builder, aaudio_error_cb, nullptr);
 
     AAudioStream* stream = nullptr;
     aaudio_result_t openRes = AAudioStreamBuilder_openStream(builder, &stream);
@@ -398,10 +423,12 @@ int yokoi_audio_read(int16_t* out, int frames) {
 
 void yokoi_aaudio_start_stream() {
     std::lock_guard<std::mutex> lock(g_aaudio_mutex);
+    g_aaudio_wanted.store(true);
     aaudio_start_stream_locked();
 }
 
 void yokoi_aaudio_stop_stream() {
     std::lock_guard<std::mutex> lock(g_aaudio_mutex);
+    g_aaudio_wanted.store(false);
     aaudio_stop_stream_locked();
 }
